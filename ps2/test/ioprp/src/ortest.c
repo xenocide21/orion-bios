@@ -7,6 +7,7 @@
 #include <thbase.h>
 #include <timrman.h>
 #include <xtimrman.h>
+#include <cdvdman.h>
 IRX_ID("OrionTest", 1, 1);
 
 static volatile int ticks;
@@ -23,6 +24,7 @@ int _start(int argc, char *argv[])
 	(void)argc;
 	(void)argv;
 	printf("ORTEST: loaded from the IOPRP image\n");
+	sceCdMmode(SCECdMmodeDvd);         /* as a game's first disc call does */
 	id = AllocHardTimer(1, 32, 1);
 	r1 = SetTimerHandler(id, 36864, on_tick, 0);
 	r2 = SetupHardTimer(id, 1, 0, 1);

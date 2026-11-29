@@ -7,6 +7,7 @@
  * interlaced, frame mode) with two frame buffers. Pictures come from
  * osd_assets.h (gen_osd.py). */
 #include "osd_assets.h"
+#include "card.h"
 
 typedef unsigned int u32;
 typedef unsigned long long u64;
@@ -56,6 +57,7 @@ enum { PRIM = 0x00, RGBAQ = 0x01, UV = 0x03, XYZ2 = 0x05, TEX0_1 = 0x06, CLAMP_1
 #define TBP_TITLE 9056
 #define TBP_URL   9440
 #define TBP_HAZE  9600
+#define TBP_MSG   9664             /* prompt lines, a page-aligned slot each */
 
 #define PKT_QW 8192
 static u64 pkt[2][PKT_QW * 2] __attribute__((aligned(64)));
@@ -247,6 +249,10 @@ static int star_level(int f, int s, int i)
 	return l;
 }
 
+/* memory card prompt: which message lines to show (-1: none, URL shown) */
+static int card_line[2] = { -1, -1 };
+static u32 msg_tbp[NUM_MSG];
+
 static void draw_frame(int f, u32 fbp)
 {
 	int i;
@@ -351,8 +357,18 @@ static void draw_frame(int f, u32 fbp)
 		}
 	}
 
-	/* URL */
-	if (f >= URL_AT) {
+	/* URL, or the memory card prompt in its place */
+	if (card_line[0] >= 0) {
+		int k;
+		for (k = 0; k < 2; k++) {
+			int m = card_line[k];
+			if (m < 0)
+				continue;
+			tsprite(tex0(msg_tbp[m], msg_w[m] / 64, msg_w[m], MSG_H), ((640 - msg_vis[m]) / 2) * 16,
+			        (372 + k * 34) * 16, msg_vis[m] * 16, MSG_H * 16, 0, 0, msg_vis[m], MSG_H,
+			        rgba(128, 128, 128, 128));
+		}
+	} else if (f >= URL_AT) {
 		int a = f - URL_AT >= 16 ? 128 : (f - URL_AT) * 8;
 		tsprite(tex0(TBP_URL, 5, UW, UH), UX * 16, UY * 16, UW * 16, UH * 16, 0, 0, UW, UH,
 		        rgba(128, 128, 128, a));
@@ -365,7 +381,8 @@ void sound_start_async(void);
 
 int main(int argc, char **argv)
 {
-	int f, ps1_noted = 0;
+	int f, ps1_noted = 0, result_since = 0, prompt_since = 0, disc_wait = 0;
+	unsigned int pad_prev = 0;
 	(void)argc;
 	(void)argv;
 	puts_sio("# OSDSYS: Orion boot screen\n");
@@ -380,6 +397,16 @@ int main(int argc, char **argv)
 	upload(TBP_HAZE, 1, 64, 64, tex_haze);
 	upload(TBP_TITLE, 6, TW, TH, tex_title);
 	upload(TBP_URL, 5, UW, UH, tex_url);
+	{
+		int m;
+		u32 tbp = TBP_MSG, off = 0;
+		for (m = 0; m < NUM_MSG; m++) {
+			msg_tbp[m] = tbp;
+			upload(tbp, msg_w[m] / 64, msg_w[m], MSG_H, tex_msg + off);
+			off += msg_w[m] * MSG_H;
+			tbp += (msg_w[m] / 64) * ((MSG_H + 31) / 32) * 32;
+		}
+	}
 	(void)rnd;
 	puts_sio("# OSDSYS: textures uploaded\n");
 	sound_start_async();
@@ -394,18 +421,52 @@ int main(int argc, char **argv)
 			printf("# OSDSYS: frame %d\n", f);
 		if (f == DONE)
 			puts_sio("# OSDSYS: boot screen done\n");
-		/* once the screen has played, look for a disc every two seconds */
-		if (f >= DONE + 30 && (f - DONE - 30) % 120 == 0) {
-			static char path[256];
-			int r = disc_find_boot(path, sizeof(path));
-			if (r > 0) {
-				puts_sio("# OSDSYS: booting ");
-				puts_sio(path);
-				puts_sio("\n");
-				LoadExecPS2(path);
-			} else if (r < 0 && !ps1_noted) {
-				puts_sio("# OSDSYS: PlayStation 1 discs are not supported\n");
-				ps1_noted = 1;
+		/* once the screen has played: the memory card prompt, if a card
+		 * needs it, then look for a disc every two seconds */
+		if (f >= DONE) {
+			int slot, st = card_state(&slot);
+			unsigned int now = card_buttons(), hit = now & ~pad_prev;
+			pad_prev = now;
+			card_line[0] = card_line[1] = -1;
+			if (st == CARD_PROMPT) {
+				card_line[0] = slot;          /* "slot N is not formatted" */
+				card_line[1] = 2;             /* "Press X to format ... O to skip" */
+				/* an unformatted card holds nothing to lose: with no answer
+				 * (or no working controller) it is formatted after 10 s */
+				if (!prompt_since)
+					prompt_since = f;
+				if ((hit & 0x4000) || f - prompt_since >= 600) {   /* PAD_CROSS */
+					prompt_since = 0;
+					card_decide(1);
+				} else if (hit & 0x2000) {                        /* PAD_CIRCLE */
+					prompt_since = 0;
+					card_decide(2);
+				}
+			} else if (st == CARD_FORMATTING) {
+				card_line[0] = 3;
+			} else if (st == CARD_FORMATTED || st == CARD_FAILED) {
+				card_line[0] = st == CARD_FORMATTED ? 4 : 5;
+				if (!result_since)
+					result_since = f;
+				else if (f - result_since >= 120) {
+					result_since = 0;
+					card_decide(0);
+				}
+			}
+			/* the disc waits for the card check (or 10 s, should it never end) */
+			if ((st == CARD_DONE || (st == CARD_CHECKING && f >= DONE + 600)) && ++disc_wait % 120 == 30) {
+				static char path[256];
+				int r = disc_find_boot(path, sizeof(path));
+				if (r > 0) {
+					puts_sio("# OSDSYS: booting ");
+					puts_sio(path);
+					puts_sio("\n");
+					card_shutdown();
+					LoadExecPS2(path);
+				} else if (r < 0 && !ps1_noted) {
+					puts_sio("# OSDSYS: PlayStation 1 discs are not supported\n");
+					ps1_noted = 1;
+				}
 			}
 		}
 	}

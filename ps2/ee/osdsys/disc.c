@@ -8,8 +8,12 @@
 #include <sifdma.h>
 #include <fileio.h>
 #include <loadfile.h>
+#include <libmc.h>
+#include <libpad.h>
+#include "card.h"
 
 int printf(const char *fmt, ...);
+#define puts_card(s) printf("%s", s)
 
 static int rpc_up;
 
@@ -40,10 +44,107 @@ void sound_start(void)
 extern void *_gp;
 static u8 snd_stack[0x4000] __attribute__((aligned(16)));
 
+/* ---- memory card check (runs on the sound thread, after the sound) ------
+ * Loads the ROM's controller and card drivers, then looks at both slots. An
+ * unformatted PS2 card is offered for formatting: the boot screen shows the
+ * prompt and reads the controller, card_decide() hands the answer over. */
+static volatile int card_st = CARD_CHECKING, card_sl, card_dec;
+static int card_sema = -1;
+static u8 padbuf[256] __attribute__((aligned(64)));
+static volatile int pad_ok;
+
+int card_state(int *slot)
+{
+	if (slot)
+		*slot = card_sl;
+	return card_st;
+}
+
+void card_decide(int d)
+{
+	card_dec = d;
+	if (card_sema >= 0)
+		SignalSema(card_sema);
+}
+
+unsigned int card_buttons(void)
+{
+	struct padButtonStatus b;
+	int st;
+	if (!pad_ok)
+		return 0;
+	st = padGetState(0, 0);
+	/* EXECCMD is "stable, a mode request still pending": the buttons are good */
+	if (st != PAD_STATE_STABLE && st != PAD_STATE_FINDCTP1 && st != PAD_STATE_EXECCMD)
+		return 0;
+	if (!padRead(0, 0, &b))
+		return 0;
+	return 0xFFFF ^ b.btns;
+}
+
+/* before starting a program: the controller driver DMAs into our memory */
+void card_shutdown(void)
+{
+	if (pad_ok) {
+		padPortClose(0, 0);
+		padEnd();
+		pad_ok = 0;
+	}
+}
+
+static void card_check(void)
+{
+	static const char *mods[] = { "rom0:SIO2MAN", "rom0:PADMAN", "rom0:MCMAN", "rom0:MCSERV" };
+	ee_sema_t sp;
+	int i, slot, type, freec, format, cmd, res;
+	sp.init_count = 0;
+	sp.max_count = 1;
+	sp.option = 0;
+	card_sema = CreateSema(&sp);
+	SifLoadFileInit();
+	for (i = 0; i < 4; i++)
+		if (SifLoadModule(mods[i], 0, 0) < 0)
+			printf("# OSDSYS: cannot load %s\n", mods[i]);
+	SifLoadFileExit();
+	if (padInit(0) == 1 && padPortOpen(0, 0, padbuf))
+		pad_ok = 1;
+	if (mcInit(MC_TYPE_XMC) < 0) {
+		puts_card("# OSDSYS: memory card driver not answering\n");
+		card_st = CARD_DONE;
+		return;
+	}
+	for (slot = 0; slot < 2; slot++) {
+		type = format = 0;
+		res = -10;
+		for (i = 0; i < 2; i++) {           /* the first call reports a "new" card */
+			mcGetInfo(slot, 0, &type, &freec, &format);
+			mcSync(0, &cmd, &res);
+		}
+		printf("# OSDSYS: card slot %d: type %d, formatted %d (result %d)\n", slot + 1, type, format, res);
+		if (type != sceMcTypePS2 || !(res == sceMcResNoFormat || (res >= -1 && !format)))
+			continue;
+		card_sl = slot;
+		card_st = CARD_PROMPT;
+		WaitSema(card_sema);
+		if (card_dec != 1) {
+			printf("# OSDSYS: slot %d left unformatted\n", slot + 1);
+			continue;
+		}
+		card_st = CARD_FORMATTING;
+		mcFormat(slot, 0);
+		mcSync(0, &cmd, &res);
+		printf("# OSDSYS: formatting slot %d: %s (%d)\n", slot + 1, res == 0 ? "done" : "failed", res);
+		card_st = res == 0 ? CARD_FORMATTED : CARD_FAILED;
+		WaitSema(card_sema);                 /* the screen shows the result, then answers */
+	}
+	card_st = CARD_DONE;
+}
+
 static void sound_thread(void *arg)
 {
 	(void)arg;
 	sound_start();
+	card_check();
 	ExitDeleteThread();
 }
 

@@ -26,6 +26,9 @@ drive. It holds no Sony code.
   the ROM (SIO2MAN, PADMAN, MCMAN, MCSERV, LIBSD).
 - OSDSYS: the Orion boot screen with its sound, then it reads SYSTEM.CNF and
   boots the disc. PlayStation 1 discs are not supported.
+- Memory cards: after the boot screen, an unformatted card in either slot
+  is offered for formatting (✕ formats, ○ skips; with no answer it is
+  formatted after 10 seconds, as an unformatted card holds nothing).
 - The kernel patches program libraries install at start-up (the alarm
   patch: SetAlarm at 0xFC-0xFF, the TIM3 handler slot 0x12C and the
   user-mode callback return through syscall 8).
@@ -88,6 +91,8 @@ boot before, and a few of them had bugs that only show up then:
 - SYSMEM: never added a new block table when the first one filled up.
 - INTRMAN: read the DMA interrupt flags from the wrong bits.
 - MODLOAD: treated a successful file read as a failure.
+- SECRMAN: the MechaCon step 0x86 of card authentication treated success
+  as failure, so no memory card ever authenticated (games saw no card).
 - TIMRMAN: SetupHardTimer rejected prescale 1, StartHardTimer refused
   timers that had been set up (inverted check), 32-bit compare values
   skipped timer 3, StopHardTimer and SetOverflowHandler left interrupts

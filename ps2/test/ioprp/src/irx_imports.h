@@ -5,4 +5,5 @@
 #include <thbase.h>
 #include <timrman.h>
 #include <xtimrman.h>
+#include <cdvdman.h>
 #endif

@@ -25,6 +25,9 @@ build iopcontrol.c IOPCONTROL
 build glue.c GLUE
 build fileio.c FILEIO
 build thread.c THREAD
+# memory card and controller RPC clients (OSDSYS's card format prompt)
+$CC $CF $INC -I$S/ee/rpc/memorycard/include -c "$S/ee/rpc/memorycard/src/libmc.c" -o obj/libmc.o
+$CC $CF $INC -I$S/ee/rpc/pad/include -D_XPAD -c "$S/ee/rpc/pad/src/libpad.c" -o obj/libpad.o
 $CC $CF $INC -c minilibc.c -o obj/minilibc.o
 rm -f libps2sdk-ee.a
 $AR rcs libps2sdk-ee.a obj/*.o

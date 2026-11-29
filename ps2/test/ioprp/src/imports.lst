@@ -14,3 +14,7 @@ I_SetupHardTimer
 I_StartHardTimer
 I_StopHardTimer
 timrman_IMPORTS_end
+
+cdvdman_IMPORTS_start
+I_sceCdMmode
+cdvdman_IMPORTS_end

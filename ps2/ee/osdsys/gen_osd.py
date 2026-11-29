@@ -113,6 +113,40 @@ while len(dust) < 150:
     if occ[y, x] or any(abs(x - a) + abs(y - b) < 22 for a, b, _ in dust): continue
     dust.append((x, y, int(rng.integers(0, 4))))
 
+# memory card prompt lines (white text; the button glyphs in their colours)
+SYM = '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf'
+def render_seg(text, size, weight, font=FONT, ss=4):
+    f = ImageFont.truetype(font, size * ss)
+    if font == FONT:
+        try: f.set_variation_by_axes([weight])
+        except Exception: pass
+    asc, desc = f.getmetrics()
+    img = Image.new('L', (int(f.getlength(text)) + 8 * ss, int(size * 1.6) * ss), 0)
+    ImageDraw.Draw(img).text((4 * ss, int(size * 1.6) * ss - (asc + desc) - 2 * ss), text, font=f, fill=255)
+    img = img.resize((img.width // ss, img.height // ss), Image.LANCZOS)
+    return np.asarray(img, np.float32) / 255
+def line(segs, size=22):
+    parts = []
+    for text, col, font in segs:
+        a = render_seg(text, size, 520, font)
+        out = np.zeros(a.shape + (4,), np.uint8)
+        out[..., 0], out[..., 1], out[..., 2] = col
+        out[..., 3] = np.round(a * 128).astype(np.uint8)
+        parts.append(out)
+    img = np.concatenate(parts, axis=1)
+    cols = np.where(img[..., 3].max(axis=0) > 0)[0]
+    return img[:, max(0, cols[0] - 2):cols[-1] + 3]
+WHITE, CROSS, CIRCLE = (235, 238, 255), (120, 170, 255), (255, 110, 110)
+MSGS = [
+    line([('Memory card in slot 1 is not formatted', WHITE, FONT)]),
+    line([('Memory card in slot 2 is not formatted', WHITE, FONT)]),
+    line([('Press ', WHITE, FONT), ('\u2715', CROSS, SYM), (' to format,  ', WHITE, FONT),
+          ('\u25cb', CIRCLE, SYM), (' to skip  (formats itself in 10 s)', WHITE, FONT)], size=20),
+    line([('Formatting the memory card...', WHITE, FONT)]),
+    line([('Memory card formatted', WHITE, FONT)]),
+    line([('Formatting failed', (255, 150, 150), FONT)]),
+]
+
 # ---- emit
 def words(img):
     a = img.astype(np.uint32)
@@ -142,5 +176,15 @@ o.append(arr('tex_haze', 'unsigned int', words(haze), fmt='0x%08x', per=8))
 o.append(arr('tex_small', 'unsigned int', words(small), fmt='0x%08x', per=8))
 o.append(arr('tex_title', 'unsigned int', words(title_p), fmt='0x%08x', per=8))
 o.append(arr('tex_url', 'unsigned int', words(url_p), fmt='0x%08x', per=8))
+MSG_H = max(m.shape[0] for m in MSGS)
+msg_p = []
+for m in MSGS:
+    w = (m.shape[1] + 63) & ~63          # whole 64-pixel buffer widths
+    out = np.zeros((MSG_H, w, 4), np.uint8); out[:m.shape[0], :m.shape[1]] = m
+    msg_p.append(out)
+o.append('#define NUM_MSG %d\n#define MSG_H %d' % (len(msg_p), MSG_H))
+o.append(arr('msg_w', 'unsigned short', [m.shape[1] for m in msg_p]))
+o.append(arr('msg_vis', 'unsigned short', [m.shape[1] for m in MSGS]))
+o.append(arr('tex_msg', 'unsigned int', [v for m in msg_p for v in words(m)], fmt='0x%08x', per=8))
 open(os.path.join(HERE, 'osd_assets.h'), 'w').write('\n'.join(o) + '\n')
 print('title', title_p.shape, 'url', url_p.shape, 'TX', TX, 'UX', UX)

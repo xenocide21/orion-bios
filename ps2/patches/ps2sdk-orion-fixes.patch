@@ -100,6 +100,19 @@ index b3fb46d..2b292bb 100644
  	s->m_cdvdman_dma3sec += s->m_dma3_param.m_dma3_csectors;
  	s->m_dma3_param.m_dma3_csectors = ((u32)s->m_read_chunk > (u32)s->m_dma3_param.m_dma3_msectors) ?
  																			(u32)s->m_dma3_param.m_dma3_msectors :
+diff --git a/iop/security/secrman/src/MechaAuth.c b/iop/security/secrman/src/MechaAuth.c
+index 5d299a9..9c33bd3 100644
+--- a/iop/security/secrman/src/MechaAuth.c
++++ b/iop/security/secrman/src/MechaAuth.c
+@@ -157,7 +157,7 @@ int mechacon_auth_86(void *buffer, void *buffer2)
+         parameters[8 + i] = ((unsigned char *)buffer2)[i];
+     }
+ 
+-    if (SendMechaCommand(0x86, parameters, 16, ret) != 0) {
++    if (SendMechaCommand(0x86, parameters, 16, ret) == 0) {   /* Orion fix: was != 0 */
+         return 0;
+     }
+ 
 diff --git a/iop/system/igreeting/src/igreeting.c b/iop/system/igreeting/src/igreeting.c
 index dfa09e3..16e01f4 100644
 --- a/iop/system/igreeting/src/igreeting.c
