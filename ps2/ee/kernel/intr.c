@@ -96,18 +96,30 @@ static int handler_remove(handler_t *pool, handler_t **chain, int cause, int id)
 s32 sys_AddIntcHandler(int cause, void *func, int next, void *arg)
 {
 	handler_t *h = handler_add(intc_handlers, intc_chain, cause, func, next, arg);
+	kprintf("# kernel: INTC %d handler %x%s\n", cause, (u32)func, h ? "" : " (no room)");
 	return h ? h - intc_handlers : -1;
 }
 
-s32 sys_RemoveIntcHandler(int cause, int id) { return handler_remove(intc_handlers, intc_chain, cause, id); }
+s32 sys_RemoveIntcHandler(int cause, int id)
+{
+	s32 r = handler_remove(intc_handlers, intc_chain, cause, id);
+	kprintf("# kernel: INTC %d handler %d removed%s\n", cause, id, r < 0 ? " (not found)" : "");
+	return r;
+}
 
 s32 sys_AddDmacHandler(int ch, void *func, int next, void *arg)
 {
 	handler_t *h = handler_add(dmac_handlers, dmac_chain, ch, func, next, arg);
+	kprintf("# kernel: DMAC %d handler %x%s\n", ch, (u32)func, h ? "" : " (no room)");
 	return h ? h - dmac_handlers : -1;
 }
 
-s32 sys_RemoveDmacHandler(int ch, int id) { return handler_remove(dmac_handlers, dmac_chain, ch, id); }
+s32 sys_RemoveDmacHandler(int ch, int id)
+{
+	s32 r = handler_remove(dmac_handlers, dmac_chain, ch, id);
+	kprintf("# kernel: DMAC %d handler %d removed%s\n", ch, id, r < 0 ? " (not found)" : "");
+	return r;
+}
 
 static s32 set_handler_enabled(handler_t *pool, int id, int en)
 {

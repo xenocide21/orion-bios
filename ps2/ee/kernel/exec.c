@@ -116,22 +116,26 @@ void kernel_exec(const char *path, int argc, char **argv)
 /* ---- syscalls --------------------------------------------------------------- */
 s32 sys_LoadExecPS2(const char *path, int argc, char **argv)
 {
+	kprintf("# kernel: LoadExecPS2(%s)\n", path ? path : "?");
 	kernel_exec(path, argc, argv);
 }
 
 s32 sys_ExecPS2(void *entry, void *gp, int argc, char **argv)
 {
 	argc = copy_args(0, argc, argv);
+	kprintf("# kernel: ExecPS2 entry %x, %d args%s%s\n", (u32)entry, argc, argc ? ", " : "", argc ? xarg_v[0] : "");
 	start_main((u32)entry, (u32)gp, argc, xarg_v);
 }
 
 s32 sys_ExecOSD(int argc, char **argv)
 {
+	kprintf("# kernel: ExecOSD\n");
 	kernel_exec("rom0:OSDSYS", argc, argv);
 }
 
 s32 sys_Exit(int status)
 {
+	kprintf("# kernel: Exit(%d)\n", status);
 	(void)status;
 	kernel_exec("rom0:OSDSYS", 0, 0);
 }

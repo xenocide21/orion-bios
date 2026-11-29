@@ -68,6 +68,7 @@ void gs_init(void)
 
 s32 sys_SetGsCrt(int interlace, int mode, int ffmd)
 {
+	kprintf("# kernel: SetGsCrt(%d, %x, %d)\n", interlace, mode, ffmd);
 	gs_set_crt(interlace, mode, ffmd);
 	return 0;
 }

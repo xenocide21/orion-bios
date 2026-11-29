@@ -11,6 +11,7 @@
 typedef s32 (*rawsys_t)(u32, u32, u32, u32, u32, u32, u32, u32);
 u32 syscall_table[256] __attribute__((section(".systab")));
 ctx_t *cur_ctx;
+static u8 unhandled_seen[32];
 int kdepth;
 void *call_gp;
 
@@ -45,6 +46,12 @@ ctx_t *exception_c(ctx_t *c, u32 cause)
 		 * the interrupt this kernel is handling. Drop this level now. */
 		if (idx == 8 && fn != (rawsys_t)sys_unhandled)
 			kdepth--;
+		/* diagnostics: name the first call to each syscall this kernel lacks */
+		if (fn == (rawsys_t)sys_unhandled && !(unhandled_seen[idx >> 3] & (1 << (idx & 7)))) {
+			unhandled_seen[idx >> 3] |= 1 << (idx & 7);
+			kprintf("# kernel: syscall %d not implemented (called from %x, a0 %x)\n", n, REG32(c, R_RA),
+			        ARG(c, 0));
+		}
 		r = fn(ARG(c, 0), ARG(c, 1), ARG(c, 2), ARG(c, 3),
 		       ARGT(c, 0), ARGT(c, 1), ARGT(c, 2), ARGT(c, 3));
 		SETRET(c, r);
@@ -55,6 +62,8 @@ ctx_t *exception_c(ctx_t *c, u32 cause)
 		__asm__ volatile("mfc0 %0, $8" : "=r"(badv));
 		kprintf("# EE exception %d at %x (badvaddr %x, ra %x, thread %d)\n", code,
 		        c->epc, badv, REG32(c, R_RA), current - threads);
+		kprintf("#   a0 %x a1 %x a2 %x a3 %x  v0 %x v1 %x  sp %x gp %x  status %x\n", ARG(c, 0), ARG(c, 1),
+		        ARG(c, 2), ARG(c, 3), REG32(c, R_V0), REG32(c, R_V1), REG32(c, R_SP), REG32(c, R_GP), c->status);
 		kpanic("unhandled exception");
 	}
 	kdepth--;

@@ -34,6 +34,18 @@ drive. It holds no Sony code.
   user-mode callback return through syscall 8).
 - Runs on PCSX2 2.x (tested on 2.8.2) as well as the LRPS2 test core.
 
+## Reading the log
+
+With PCSX2's EE and IOP console logging on, the BIOS reports what it is
+doing: `# kernel:` lines name each program start (ExecPS2, LoadExecPS2),
+video mode change (SetGsCrt), interrupt and DMA handler install or removal,
+kernel patch, and the first call to any syscall it does not implement
+(with the caller's address); an EE exception it cannot handle prints the
+registers. `# OSDSYS:` lines follow the boot screen and memory cards.
+
+Homebrew ELFs can be wrapped into a test disc with
+`tools/elf2iso.sh program.elf out.iso`.
+
 ## Still to do
 
 - Commercial games: early reports on PCSX2 2.8 show several start and
