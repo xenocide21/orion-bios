@@ -21,3 +21,5 @@ ps2/iop/orionsnd/src/snd_data.c
 ps2/iop/orionsnd/*.wav
 ps2/ee/osdsys/osd_assets.h
 ps2/test/disc/*.iso
+ps2/test/ioprp/img/
+ps2/test/ioprp/*.IMG

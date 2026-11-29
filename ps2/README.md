@@ -21,16 +21,16 @@ drive. It holds no Sony code.
 - The IOP boots ps2sdk's open modules (SYSMEM, LOADCORE, thread manager,
   I/O manager, SIF, LOADFILE, CDVDMAN, CDVDFSV, FILEIO, ...).
 - SIF RPC between the two CPUs, loading programs from disc, IOP reboots
-  (`SifIopReset`), loading modules from the ROM (SIO2MAN, PADMAN, MCMAN,
-  MCSERV, LIBSD).
+  (`SifIopReset`), including the update reboot games use to load their own
+  module image (`rom0:UDNL cdrom0:\...IOPRP*.IMG`), and loading modules from
+  the ROM (SIO2MAN, PADMAN, MCMAN, MCSERV, LIBSD).
 - OSDSYS: the Orion boot screen with its sound, then it reads SYSTEM.CNF and
   boots the disc. PlayStation 1 discs are not supported.
 
 ## Still to do
 
-- Commercial games: IOP reboots into a game's own module image
-  (`rom0:UDNL cdrom0:\...IOPRP*.IMG`) are in place but untested, and games
-  use kernel calls this BIOS may not have yet.
+- Commercial games are untested. They use kernel calls and module
+  functions this BIOS may not have yet.
 - PS2 CD-ROM (blue-bottom) discs: only DVD images boot so far.
 - No browser, memory card manager or settings screen.
 
@@ -53,7 +53,7 @@ reports the region as USA.
 | `iop/orionsnd/` | ORIONSND: plays the boot sound; `gen_sound.py` renders and encodes it |
 | `patches/ps2sdk-orion-fixes.patch` | Fixes to ps2sdk's IOP modules this BIOS needs (see below) |
 | `tools/` | ROM packer is `mkrom.py`; also an ISO builder, an SPU2 ADPCM encoder and IOP RAM dump readers |
-| `test/disc/` | A synthetic test disc: boots, reboots the IOP, loads modules, paints the screen green |
+| `test/disc/` | A synthetic test disc: boots, reboots the IOP, loads modules, reboots into its own IOPRP image (`test/ioprp/`), paints the screen green |
 
 You need the ps2dev toolchains (`mips64r5900el-ps2-elf-*` for the EE,
 `mipsel-none-elf-*` for the IOP), ps2sdk's source, Python 3 with numpy and
@@ -76,8 +76,10 @@ ps2sdk's reimplementations of the Sony IOP modules have not run as a whole
 boot before, and a few of them had bugs that only show up then:
 
 - LOADCORE: scanned for import tables through the wrong pointer, cleared
-  free memory four times past its end, and never gave THREADMAN's last boot
-  callback the "no next callback" it waits for.
+  free memory four times past its end, never gave THREADMAN's last boot
+  callback the "no next callback" it waits for, kept overwriting its first
+  boot mode entry, and left its copy of the reboot command and module list
+  outside the stack area it protects.
 - SYSMEM: never added a new block table when the first one filled up.
 - INTRMAN: read the DMA interrupt flags from the wrong bits.
 - MODLOAD: treated a successful file read as a failure.

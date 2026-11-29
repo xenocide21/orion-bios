@@ -8,4 +8,7 @@ CF="-march=r5900 -G0 -O2 -ffreestanding -fno-builtin -nostdlib -Wall -fno-pic -m
 INC="-I../../ee/lib/shim -I$S/ee/kernel/include -I$S/common/include"
 ${EE}gcc $CF $INC -Wl,--no-warn-rwx-segments -Wl,-z,max-page-size=16 -T test.ld start.S testprog.c \
 	../../ee/lib/libps2sdk-ee.a -lgcc -o testprog.elf
-python3 ../../tools/mkps2iso.py orion-testdisc.iso ORIONTEST SYSTEM.CNF testprog.elf=ORTS_000.01
+make -s -C ../ioprp PS2SDKSRC=$S >/dev/null
+( cd ../ioprp && rm -rf img && mkdir img && cp irx/ortest.irx img/ORTEST && (cat ../../iop/IOPBTCONF; echo ORTEST) > img/IOPBTCONF \
+  && rm -f IOPRP.IMG && cd img && ${ROMIMG:-$S/tools/romimg/bin/romimg} -c ../IOPRP.IMG IOPBTCONF ORTEST >/dev/null )
+python3 ../../tools/mkps2iso.py orion-testdisc.iso ORIONTEST SYSTEM.CNF testprog.elf=ORTS_000.01 ../ioprp/IOPRP.IMG=IOPRP.IMG

@@ -51,6 +51,15 @@ int main(int argc, char **argv)
 	printf("# TESTDISC: PADMAN %d\n", SifLoadModule("rom0:PADMAN", 0, 0));
 	printf("# TESTDISC: MCMAN %d\n", SifLoadModule("rom0:MCMAN", 0, 0));
 	printf("# TESTDISC: MCSERV %d\n", SifLoadModule("rom0:MCSERV", 0, 0));
+	SifLoadFileExit();
+
+	/* What games do: reboot the IOP into their own module image */
+	while (!SifIopReset("rom0:UDNL cdrom0:\\IOPRP.IMG;1", 0))
+		;
+	while (!SifIopSync())
+		;
+	printf("# TESTDISC: IOPRP reboot done\n");
+	sceSifInitRpc(0);
 	SetGsCrt(1, 2, 0);
 	*(volatile u64x *)0xB2000000 = 0xFF25;
 	*(volatile u64x *)0xB2000070 = 10ull << 9;

@@ -132,10 +132,44 @@ index 9eb81d4..a85cf02 100644
  #ifndef BUILDING_INTRMANP
  		dmac2_enable_set(p_intrman_internals, 2);
 diff --git a/iop/system/loadcore/src/loadcore.c b/iop/system/loadcore/src/loadcore.c
-index 4a2c22d..de32041 100644
+index 4a2c22d..a36aceb 100644
 --- a/iop/system/loadcore/src/loadcore.c
 +++ b/iop/system/loadcore/src/loadcore.c
-@@ -431,8 +431,10 @@ void loadcore_init(boot_params *in_params)
+@@ -358,14 +358,6 @@ void loadcore_init(boot_params *in_params)
+ 	// FIXME: wipe current stack contents
+ 	lc_memset32((int *)((unsigned int)frame_pointer_curfunc & 0x1FFFFF00), stack_pointer_curfunc, 0x11111111);
+ #endif
+-	if ( ((unsigned int)frame_pointer_curfunc & 0x1FFFFF00) < QueryMemSize() )
+-	{
+-		MemSize = QueryMemSize();
+-		AllocSysMemory(
+-			2,
+-			MemSize - ((unsigned int)frame_pointer_curfunc & 0x1FFFFF00),
+-			(void *)((unsigned int)frame_pointer_curfunc & 0x1FFFFF00));
+-	}
+ 	if ( params.command )
+ 	{
+ 		char *stack_command;
+@@ -392,6 +384,18 @@ void loadcore_init(boot_params *in_params)
+ 	}
+ 	stack_reboot_handlers = __builtin_alloca(params.NumModules * (sizeof(u32) * 2));
+ 	reboot_handlers = stack_reboot_handlers;
++	/* Reserve this stack, including the copies just made on it (the reboot
++	 * command line and module list) and room below for the calls that
++	 * follow, before free memory is filled below. */
++	{
++		unsigned int stack_base = ((unsigned int)stack_reboot_handlers - 0x800) & 0x1FFFFF00;
++		(void)frame_pointer_curfunc;
++		if ( stack_base < QueryMemSize() )
++		{
++			MemSize = QueryMemSize();
++			AllocSysMemory(2, MemSize - stack_base, (void *)stack_base);
++		}
++	}
+ 
+ 	for ( i = (unsigned int)QueryBlockTopAddress(0); i != 0xFFFFFFFF;
+ 				i = (unsigned int)QueryBlockTopAddress(&blocksize_mask_1[blocksize_mask_2]) )
+@@ -431,8 +435,10 @@ void loadcore_init(boot_params *in_params)
  						iop_init_entry_t next;
  
  						next.callback = (void *)*stack_reboot_handlers;
@@ -147,7 +181,17 @@ index 4a2c22d..de32041 100644
  						SetGP((void *)reboot_handler_ptr[1]);
  						((BootupCallback_t)(*reboot_handler_ptr & (~3)))(&next, 1);
  					}
-@@ -806,7 +808,7 @@ int LinkLibraryEntries(void *addr, int size)
+@@ -542,7 +548,8 @@ void RegisterBootMode(iop_bootmode_t *b)
+ 		bootmode_dst[effective_len] = 0;
+ #pragma GCC diagnostic push
+ #pragma GCC diagnostic ignored "-Warray-bounds"
+-		*bootmodes_end_ptr = bootmode_dst;
++		/* the next one goes after this one */
++		*bootmodes_end_ptr = bootmode_dst + effective_len;
+ #pragma GCC diagnostic pop
+ 	}
+ }
+@@ -806,7 +813,7 @@ int LinkLibraryEntries(void *addr, int size)
  	{
  		struct irx_import_table *importtmp1;
  
@@ -156,7 +200,7 @@ index 4a2c22d..de32041 100644
  		if ( importtmp1->magic == 0x41E00000 && CheckCallerStub(importtmp1) && (importtmp1->mode & 7) == 0 )
  		{
  			if ( aLinkLibEntries(importtmp1) )
-@@ -1056,7 +1058,8 @@ static int aUnLinkLibEntries(struct irx_import_table *a1, const struct irx_impor
+@@ -1056,7 +1063,8 @@ static int aUnLinkLibEntries(struct irx_import_table *a1, const struct irx_impor
  static void lc_memset32(int *b, int c, int len)
  {
  	int i;
