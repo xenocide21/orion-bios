@@ -271,3 +271,60 @@ index 7a1327a..ffb35dc 100644
  		{
  			alloclist->m_next =
  				(sysmem_alloc_table_t *)allocSysMemory_internal(ALLOC_FIRST, sizeof(sysmem_alloc_table_t), NULL);
+diff --git a/iop/system/timrman/src/timrman.c b/iop/system/timrman/src/timrman.c
+index 132f97f..dc940c2 100644
+--- a/iop/system/timrman/src/timrman.c
++++ b/iop/system/timrman/src/timrman.c
+@@ -290,8 +290,7 @@ int FreeHardTimer(int timid)
+     }
+ 
+     timer->users--;
+-    // what is this shift for (it's a bnez, not sign compare)?
+-    if ((timer->users << 24) != 0) {
++    if (timer->users == 0) {   /* Orion fix: reset once the last user frees it */
+         SetTimerMode(timid, 0);
+         DisableIntr(timer->irq, NULL);
+         timer->ctrl_config      = 0;
+@@ -487,6 +486,7 @@ int SetOverflowHandler(int timid, unsigned int (*handler)(void *userdata), void
+         timer->overflow_flags = 0;
+     }
+ 
++    CpuResumeIntr(oldstat);
+     return 0;
+ }
+ 
+@@ -589,6 +589,8 @@ int SetupHardTimer(int timid, int source, int mode, int prescale)
+     }
+ 
+     switch (prescale) {
++        case 1:
++            break;
+         case 8:
+ #if NUM_TIMERS > 3
+             if (timer_idx >= 3)
+@@ -633,7 +635,7 @@ int StartHardTimer(int timid)
+         return -154;
+     }
+ 
+-    if (timer->ctrl_config != 0) {
++    if (timer->ctrl_config == 0) {
+         CpuResumeIntr(oldstat);
+         return -155;
+     }
+@@ -642,7 +644,7 @@ int StartHardTimer(int timid)
+ 
+     if (timer->timeup_flags) {
+ #if NUM_TIMERS > 3
+-        if (timer_idx > 3)
++        if (timer_idx >= 3)
+         {
+             _sw(timer->compare_value, timer->addr + TMR_CMP_OFFSET);
+         }
+@@ -686,6 +688,7 @@ int StopHardTimer(int timid)
+ 
+     timer->mode = 0;
+     _sh(0, timer->addr + 4);
++    CpuResumeIntr(oldstat);
+ 
+     return 0;
+ }

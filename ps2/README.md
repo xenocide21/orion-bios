@@ -88,6 +88,10 @@ boot before, and a few of them had bugs that only show up then:
 - SYSMEM: never added a new block table when the first one filled up.
 - INTRMAN: read the DMA interrupt flags from the wrong bits.
 - MODLOAD: treated a successful file read as a failure.
+- TIMRMAN: SetupHardTimer rejected prescale 1, StartHardTimer refused
+  timers that had been set up (inverted check), 32-bit compare values
+  skipped timer 3, StopHardTimer and SetOverflowHandler left interrupts
+  disabled, and FreeHardTimer reset the timer only while it still had users.
 - LOADFILE: when a program segment started inside data already read into
   the other half of its double buffer, it sent the wrong memory to the EE
   (programs with a small first segment loaded as garbage).

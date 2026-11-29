@@ -1,3 +1,16 @@
 stdio_IMPORTS_start
 I_printf
 stdio_IMPORTS_end
+
+thbase_IMPORTS_start
+I_DelayThread
+thbase_IMPORTS_end
+
+timrman_IMPORTS_start
+I_AllocHardTimer
+I_FreeHardTimer
+I_SetTimerHandler
+I_SetupHardTimer
+I_StartHardTimer
+I_StopHardTimer
+timrman_IMPORTS_end

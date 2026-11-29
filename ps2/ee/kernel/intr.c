@@ -252,7 +252,16 @@ s32 sys_Interrupt2Iop(int cause)
 	return cause;
 }
 
-s32 sys_SetCPUTimerHandler(void *func) { cpu_timer_handler = func; return 0; }
+extern u32 cpu_timer_im;
+s32 sys_SetCPUTimerHandler(void *func)
+{
+	int i;
+	cpu_timer_handler = func;
+	cpu_timer_im = func ? 0x8000 : 0;
+	for (i = 0; i < MAX_THREADS; i++)
+		threads[i].ctx.status = (threads[i].ctx.status & ~0x8000u) | cpu_timer_im;
+	return 0;
+}
 s32 sys_SetCPUTimer(u32 compare)
 {
 	__asm__ volatile("mtc0 %0, $11\n sync.p" ::"r"(compare));
@@ -357,6 +366,7 @@ void intr_reset(void)
 	kmemset(dmac_chain, 0, sizeof(dmac_chain));
 	kmemset(alarms, 0, sizeof(alarms));
 	kmemset(intc_khandler, 0, sizeof(intc_khandler));
+	sys_SetCPUTimerHandler(0);
 	vsync_flag = 0;
 	vsync_csr = 0;
 	/* mask everything, clear pending */

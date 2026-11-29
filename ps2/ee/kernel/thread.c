@@ -7,6 +7,9 @@
  * ready queue. Thread 0 is the idle thread, which isn't in any queue. */
 #include "kernel.h"
 
+/* IM7 (the COP0 timer) only once a program asks for the CPU timer: PCSX2
+ * raises it whenever IM7 is set, even with interrupts disabled. */
+u32 cpu_timer_im;
 tcb_t threads[MAX_THREADS] __attribute__((aligned(16)));
 static sema_t semas[MAX_SEMAS];
 static tcb_t *readyq[NUM_PRIO];          /* head of each priority's queue */
@@ -90,7 +93,7 @@ static void ctx_init(tcb_t *t, void *entry, void *sp, u32 a0, u32 a1)
 	REG32(&t->ctx, R_RA) = (u32)thread_exit_stub;
 	REG32(&t->ctx, R_A0) = a0;
 	REG32(&t->ctx, R_A1) = a1;
-	t->ctx.status = 0x70038C01;   /* CU0-2, EDI, EIE, IM2/3/7, IE; kernel mode */
+	t->ctx.status = 0x70030C01 | cpu_timer_im;   /* CU0-2, EDI, EIE, IM2/3, IE; kernel mode */
 }
 
 ctx_t *schedule(void)
