@@ -3,4 +3,5 @@
 #include <irx.h>
 #include <libsd.h>
 #include <thbase.h>
+#include <stdio.h>
 #endif

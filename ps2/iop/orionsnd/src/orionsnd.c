@@ -9,6 +9,7 @@
 #include <loadcore.h>
 #include <libsd.h>
 #include <thbase.h>
+#include <stdio.h>
 
 IRX_ID("OrionSound", 1, 1);
 
@@ -25,6 +26,7 @@ static void snd_thread(void *arg)
 	int v;
 	(void)arg;
 
+	printf("ORIONSND: init\n");
 	sceSdInit(0);
 	sceSdSetParam(SD_CORE_0 | SD_PARAM_MVOLL, 0);
 	sceSdSetParam(SD_CORE_0 | SD_PARAM_MVOLR, 0);
@@ -34,6 +36,7 @@ static void snd_thread(void *arg)
 
 	sceSdVoiceTrans(0, SD_TRANS_WRITE | SD_TRANS_MODE_DMA, (u8 *)snd_data, (u32 *)SPU_ADDR, snd_half);
 	sceSdVoiceTransStatus(0, 1);
+	printf("ORIONSND: left channel uploaded\n");
 	sceSdVoiceTrans(0, SD_TRANS_WRITE | SD_TRANS_MODE_DMA, (u8 *)snd_data + snd_half, (u32 *)right, snd_half);
 	sceSdVoiceTransStatus(0, 1);
 
@@ -46,6 +49,7 @@ static void snd_thread(void *arg)
 		sceSdSetAddr(SD_CORE_1 | (v << 1) | SD_VADDR_SSA, v ? right : SPU_ADDR);
 	}
 	sceSdSetSwitch(SD_CORE_1 | SD_SWITCH_KON, 3);
+	printf("ORIONSND: playing\n");
 }
 
 int _start(int argc, char *argv[])

@@ -63,18 +63,34 @@ static u64 *pp;               /* write pointer */
 static u64 *ptag;             /* current A+D GIF tag */
 static int pbuf;
 
+int printf(const char *fmt, ...);
+#define GIF_STAT (*(volatile u32 *)0xB0003020)
+#define D_CTRL_R (*(volatile u32 *)0xB000E000)
+#define D_ENABLER_R (*(volatile u32 *)0xB000F520)
+
+/* Waits are bounded: if the hardware never answers, say so once on the
+ * console and carry on, rather than leaving a black screen. */
+static int gif_stuck_noted;
+static void gif_wait(void)
+{
+	u32 n = 0;
+	while (D2_CHCR & 0x100) {
+		if (++n == 20000000) {
+			if (!gif_stuck_noted) {
+				gif_stuck_noted = 1;
+				printf("# OSDSYS: GIF DMA not finishing: CHCR %x MADR %x QWC %x GIF_STAT %x D_CTRL %x D_ENABLER %x\n",
+				       D2_CHCR, D2_MADR, D2_QWC, GIF_STAT, D_CTRL_R, D_ENABLER_R);
+			}
+			break;
+		}
+	}
+}
 static void gif_dma(const void *p, u32 qwc)
 {
-	while (D2_CHCR & 0x100)
-		;
+	gif_wait();
 	D2_MADR = (u32)p & 0x0FFFFFFF;
 	D2_QWC = qwc;
 	D2_CHCR = 0x101;
-}
-static void gif_wait(void)
-{
-	while (D2_CHCR & 0x100)
-		;
 }
 
 static void pk_begin(void)
@@ -184,11 +200,21 @@ static void quadline(int x0, int y0, int x1, int y1, int half16, u64 col)
 	ad(XYZ2, xy(x1 - nx, y1 - ny));
 }
 
+static int vsync_stuck_noted;
 static void wait_vsync(void)
 {
+	u32 n = 0;
 	GS_CSR = 8;
-	while (!(GS_CSR & 8))
-		;
+	while (!(GS_CSR & 8)) {
+		if (++n == 20000000) {
+			if (!vsync_stuck_noted) {
+				u64 csr = GS_CSR;
+				vsync_stuck_noted = 1;
+				printf("# OSDSYS: no vsync seen in GS CSR (%x %x)\n", (u32)(csr >> 32), (u32)csr);
+			}
+			break;
+		}
+	}
 }
 
 /* ---- animation ------------------------------------------------------------- */
@@ -355,13 +381,17 @@ int main(int argc, char **argv)
 	upload(TBP_TITLE, 6, TW, TH, tex_title);
 	upload(TBP_URL, 5, UW, UH, tex_url);
 	(void)rnd;
+	puts_sio("# OSDSYS: textures uploaded\n");
 	sound_start_async();
+	puts_sio("# OSDSYS: sound load started\n");
 
 	for (f = 0;; f++) {
 		u32 back = (f & 1) ? FBP0 : FBP1;
 		draw_frame(f, back);
 		wait_vsync();
 		GSPRIV(0x70) = (u64)back | (10ull << 9);
+		if (f < 3 || f % 120 == 0)
+			printf("# OSDSYS: frame %d\n", f);
 		if (f == DONE)
 			puts_sio("# OSDSYS: boot screen done\n");
 		/* once the screen has played, look for a disc every two seconds */
