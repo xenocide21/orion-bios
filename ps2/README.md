@@ -1,0 +1,95 @@
+# Orion PS2 BIOS (work in progress)
+
+A free replacement BIOS for the PlayStation 2, made for PCSX2. It boots to
+the Orion screen (the constellation lights up star by star with chimes,
+ORION lands, orion.frjoga.com appears) and then starts the disc in the
+drive. It holds no Sony code.
+
+| | |
+|---|---|
+| File | `orion-ps2-bios.bin` (4 MB) |
+| Tested in | PCSX2 (libretro core), software renderer |
+| Status | Boots homebrew discs, fast boot and full boot. Commercial games: untested |
+
+## What works
+
+- EE kernel: threads, semaphores, interrupt and DMA handlers, alarms, the
+  syscall table where ps2sdk and games look for it, GS video modes, SIF DMA,
+  ExecPS2 / LoadExecPS2 / Exit.
+- EELOAD, laid out the way PCSX2 expects, so PCSX2's fast boot starts the
+  disc straight away.
+- The IOP boots ps2sdk's open modules (SYSMEM, LOADCORE, thread manager,
+  I/O manager, SIF, LOADFILE, CDVDMAN, CDVDFSV, FILEIO, ...).
+- SIF RPC between the two CPUs, loading programs from disc, IOP reboots
+  (`SifIopReset`), loading modules from the ROM (SIO2MAN, PADMAN, MCMAN,
+  MCSERV, LIBSD).
+- OSDSYS: the Orion boot screen with its sound, then it reads SYSTEM.CNF and
+  boots the disc. PlayStation 1 discs are not supported.
+
+## Still to do
+
+- Commercial games: IOP reboots into a game's own module image
+  (`rom0:UDNL cdrom0:\...IOPRP*.IMG`) are in place but untested, and games
+  use kernel calls this BIOS may not have yet.
+- PS2 CD-ROM (blue-bottom) discs: only DVD images boot so far.
+- No browser, memory card manager or settings screen.
+
+## Using it
+
+Put `orion-ps2-bios.bin` in PCSX2's `bios` folder and select it. PCSX2
+reports the region as USA.
+
+## How it is built
+
+| Part | What it is |
+|---|---|
+| `reset/` | Code at 0xBFC00000 shared by both CPUs; tables IOP reboots read at ROM+0x2000 |
+| `ee/kernel/` | The EE kernel |
+| `ee/eeload/` | EELOAD: loads programs from ROM or through the IOP |
+| `ee/osdsys/` | OSDSYS: the Orion screen (GS) and disc boot; `gen_osd.py` makes its pictures |
+| `ee/lib/` | The parts of ps2sdk's EE library the BIOS programs use, built freestanding |
+| `iop/iopboot/` | IOPBOOT: loads SYSMEM and LOADCORE and hands LOADCORE the module list |
+| `iop/IOPBTCONF`, `iop/modules.txt` | The IOP boot list and which ps2sdk module each ROM file is |
+| `iop/orionsnd/` | ORIONSND: plays the boot sound; `gen_sound.py` renders and encodes it |
+| `patches/ps2sdk-orion-fixes.patch` | Fixes to ps2sdk's IOP modules this BIOS needs (see below) |
+| `tools/` | ROM packer is `mkrom.py`; also an ISO builder, an SPU2 ADPCM encoder and IOP RAM dump readers |
+| `test/disc/` | A synthetic test disc: boots, reboots the IOP, loads modules, paints the screen green |
+
+You need the ps2dev toolchains (`mips64r5900el-ps2-elf-*` for the EE,
+`mipsel-none-elf-*` for the IOP), ps2sdk's source, Python 3 with numpy and
+Pillow, and the Montserrat font.
+
+```sh
+cd ps2sdk
+git apply /path/to/ps2/patches/ps2sdk-orion-fixes.patch
+make -C tools && make -C iop          # srxfixup and the IOP modules
+export PS2SDKSRC=$PWD PATH=$PWD/tools/srxfixup/bin:$PATH
+cd /path/to/ps2 && ./build.sh         # writes orion-ps2-bios.bin
+```
+
+`run.sh` runs the ROM headless in a libretro PCSX2 core for testing;
+`test/disc/build.sh` builds the test disc.
+
+### The ps2sdk fixes
+
+ps2sdk's reimplementations of the Sony IOP modules have not run as a whole
+boot before, and a few of them had bugs that only show up then:
+
+- LOADCORE: scanned for import tables through the wrong pointer, cleared
+  free memory four times past its end, and never gave THREADMAN's last boot
+  callback the "no next callback" it waits for.
+- SYSMEM: never added a new block table when the first one filled up.
+- INTRMAN: read the DMA interrupt flags from the wrong bits.
+- MODLOAD: treated a successful file read as a failure.
+- CDVDMAN: read command results with an inverted check, called the read
+  callback without its argument, inverted the read error check, and
+  mis-split paths into directories.
+- IGREETING: compared pointers instead of names when searching the ROM.
+- STDIO: given a newer version so it replaces SYSCLIB's placeholder.
+
+## Licenses
+
+The Orion code is MIT licensed (`LICENSE`). The IOP modules and the EE
+library code come from ps2sdk, Academic Free License 2.0 (`PS2SDK-LICENSE.txt`);
+IOPBOOT's module loader is adapted from ps2sdk's UDNL. The wordmark and URL
+are rendered from Montserrat (SIL Open Font License, `MONTSERRAT-OFL.txt`).

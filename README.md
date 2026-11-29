@@ -18,6 +18,7 @@ programs used to check it.
 | [`gameboy/`](gameboy) | Game Boy / Game Boy Color | `orion-dmg-boot.bin`, `orion-gbc-boot.bin` | 256 B / 2304 B | binjgb (with the included patch) | MIT |
 | [`gba/`](gba) | Game Boy Advance | `orion-gba-bios.bin` | 16 KB | mGBA | MIT (Cult-of-GBA BIOS based) |
 | [`lynx/`](lynx) | Atari Lynx | `orion-lynx-boot.img` | 512 B | Handy (with the included patch) | MIT |
+| [`ps2/`](ps2) | PlayStation 2 (work in progress) | `orion-ps2-bios.bin` | 4 MB | PCSX2 (libretro core) | MIT + AFL 2.0 (ps2sdk modules) |
 
 ## File names emulators look for
 
@@ -30,6 +31,7 @@ programs used to check it.
 | Game Boy | `dmg_boot.bin` / `cgb_boot.bin` (Orion); other emulators have their own names | needs boot ROM support in the emulator |
 | Game Boy Advance | `gba_bios.bin` | mGBA: "Use BIOS" on, "Skip BIOS intro" off |
 | Lynx | `lynxboot.img` | Handy only accepts Atari's ROM unless patched |
+| PlayStation 2 | any name in PCSX2's `bios` folder | select it in PCSX2's BIOS settings |
 
 ## Building
 
@@ -39,6 +41,7 @@ Every folder has a `build.sh`. The tools needed are:
 - clang and LLD for the PlayStation and GBA files
 - asm6f for the FDS file
 - Python 3 with numpy and Pillow, for the graphics and sound generators
+- the ps2dev toolchains and ps2sdk for the PS2 BIOS (see `ps2/README.md`)
 
 The wordmark and URL are rendered from the Montserrat typeface (SIL Open
 Font License, included as `MONTSERRAT-OFL.txt`).
@@ -48,4 +51,5 @@ Font License, included as `MONTSERRAT-OFL.txt`).
 The Orion code is MIT licensed (see `LICENSE`). The PlayStation BIOS builds on
 OpenBIOS from PCSX-Redux (MIT). The GBA BIOS builds on the Cult-of-GBA BIOS
 (MIT; its license is in `gba/cult/LICENSE`). The FDS BIOS is LGPL-3.0 because
-it builds on FreeDiskSysROM by James Athey. Each folder states its own terms.
+it builds on FreeDiskSysROM by James Athey. The PS2 BIOS uses ps2sdk's IOP
+modules and EE library code (Academic Free License 2.0). Each folder states its own terms.

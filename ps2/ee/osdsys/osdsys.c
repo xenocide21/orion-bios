@@ -1,0 +1,386 @@
+/* Orion PS2 BIOS - OSDSYS: the Orion boot screen.
+ * Copyright (c) 2026 Frank Gallucci / orion.frjoga.com - MIT License
+ *
+ * Same design and timing as the other Orion BIOSes: seven stars light up
+ * one by one, the constellation lines draw in, the ORION wordmark lands,
+ * then the URL and a shine. Drawn with the GS at 640x448 (NTSC,
+ * interlaced, frame mode) with two frame buffers. Pictures come from
+ * osd_assets.h (gen_osd.py). */
+#include "osd_assets.h"
+
+typedef unsigned int u32;
+typedef unsigned long long u64;
+typedef unsigned short u16;
+typedef unsigned char u8;
+
+/* ---- syscalls ------------------------------------------------------------ */
+static inline int sc3(int n, u32 a, u32 b, u32 c)
+{
+	register u32 v1 __asm__("$3") = n, a0 __asm__("$4") = a, a1 __asm__("$5") = b, a2 __asm__("$6") = c;
+	register int v0 __asm__("$2");
+	__asm__ volatile("syscall\n\tnop" : "=r"(v0) : "r"(v1), "r"(a0), "r"(a1), "r"(a2) : "memory");
+	return v0;
+}
+#define SetGsCrt(i, m, f) sc3(2, (i), (m), (f))
+#define FlushCache(m) sc3(100, (m), 0, 0)
+#define LoadExecPS2(path) sc3(6, (u32)(path), 0, 0)
+
+static void puts_sio(const char *s)
+{
+	while (*s) {
+		if (*s == '\n')
+			*(volatile u8 *)0xB000F180 = '\r';
+		*(volatile u8 *)0xB000F180 = (u8)*s++;
+	}
+}
+
+/* ---- GS ------------------------------------------------------------------ */
+#define GSPRIV(a) (*(volatile u64 *)(0xB2000000 + (a)))
+#define GS_CSR (*(volatile u64 *)0xB2001000)
+#define D2_CHCR (*(volatile u32 *)0xB000A000)
+#define D2_MADR (*(volatile u32 *)0xB000A010)
+#define D2_QWC  (*(volatile u32 *)0xB000A020)
+
+enum { PRIM = 0x00, RGBAQ = 0x01, UV = 0x03, XYZ2 = 0x05, TEX0_1 = 0x06, CLAMP_1 = 0x08,
+       XYOFFSET_1 = 0x18, PRMODECONT = 0x1A, TEX1_1 = 0x14, SCISSOR_1 = 0x40, ALPHA_1 = 0x42,
+       DTHE = 0x45, TEST_1 = 0x47, FRAME_1 = 0x4C, ZBUF_1 = 0x4E, BITBLTBUF = 0x50,
+       COLCLAMP = 0x46, TRXPOS = 0x51, TRXREG = 0x52, TRXDIR = 0x53, TEXFLUSH = 0x3F };
+
+#define FB_W 640
+#define FB_H 448
+#define FBP0 0
+#define FBP1 140
+/* textures (block addresses, page aligned) */
+#define TBP_BIG   8960
+#define TBP_SMALL 9024
+#define TBP_TITLE 9056
+#define TBP_URL   9440
+#define TBP_HAZE  9600
+
+#define PKT_QW 8192
+static u64 pkt[2][PKT_QW * 2] __attribute__((aligned(64)));
+static u64 *pp;               /* write pointer */
+static u64 *ptag;             /* current A+D GIF tag */
+static int pbuf;
+
+static void gif_dma(const void *p, u32 qwc)
+{
+	while (D2_CHCR & 0x100)
+		;
+	D2_MADR = (u32)p & 0x0FFFFFFF;
+	D2_QWC = qwc;
+	D2_CHCR = 0x101;
+}
+static void gif_wait(void)
+{
+	while (D2_CHCR & 0x100)
+		;
+}
+
+static void pk_begin(void)
+{
+	pp = pkt[pbuf];
+	ptag = pp;
+	pp += 2;
+}
+static void ad(int reg, u64 v)
+{
+	pp[0] = v;
+	pp[1] = (u64)reg;
+	pp += 2;
+}
+static void pk_send(void)
+{
+	u32 qwc = (u32)(pp - pkt[pbuf]) / 2;
+	ptag[0] = (u64)(qwc - 1) | (1ull << 15) | (1ull << 60);   /* NLOOP, EOP, NREG=1 */
+	ptag[1] = 0xE;                                              /* A+D */
+	FlushCache(0);
+	gif_dma(pkt[pbuf], qwc);
+	gif_wait();
+	pbuf ^= 1;
+}
+
+static void upload(u32 tbp, u32 tbw, u32 w, u32 h, const u32 *data)
+{
+	u32 qwc = w * h / 4, done = 0;
+	pk_begin();
+	ad(BITBLTBUF, ((u64)tbp << 32) | ((u64)tbw << 48));
+	ad(TRXPOS, 0);
+	ad(TRXREG, (u64)w | ((u64)h << 32));
+	ad(TRXDIR, 0);
+	pk_send();
+	while (done < qwc) {
+		u32 n = qwc - done > 0x7FF0 ? 0x7FF0 : qwc - done;
+		u64 *t = pkt[pbuf];
+		t[0] = (u64)n | (2ull << 58) | ((done + n == qwc) ? (1ull << 15) : 0);   /* IMAGE */
+		t[1] = 0;
+		FlushCache(0);
+		gif_dma(t, 1);
+		gif_wait();
+		gif_dma(data + done * 4, n);
+		gif_wait();
+		done += n;
+	}
+}
+
+static u32 ilog2up(u32 v)
+{
+	u32 n = 0;
+	while ((1u << n) < v)
+		n++;
+	return n;
+}
+static u64 tex0(u32 tbp, u32 tbw, u32 w, u32 h)
+{
+	return (u64)tbp | ((u64)tbw << 14) | ((u64)ilog2up(w) << 26) | ((u64)ilog2up(h) << 30) |
+	       (1ull << 34);   /* PSMCT32, RGBA, modulate */
+}
+
+static u64 rgba(u32 r, u32 g, u32 b, u32 a)
+{
+	return (u64)(r > 255 ? 255 : r) | ((u64)(g > 255 ? 255 : g) << 8) |
+	       ((u64)(b > 255 ? 255 : b) << 16) | ((u64)(a > 128 ? 128 : a) << 24) | (0x3F800000ull << 32);
+}
+static u64 xy(int x16, int y16) { return (u64)(x16 & 0xFFFF) | ((u64)(y16 & 0xFFFF) << 16); }
+static u64 uv(int u16, int v16) { return (u64)(u16 & 0x3FFF) | ((u64)(v16 & 0x3FFF) << 16); }
+
+#define ALPHA_BLEND 0x44ull           /* (Cs - Cd) * As + Cd */
+#define ALPHA_ADD   0x48ull           /* Cs * As + Cd */
+
+/* textured sprite: screen rect (x,y,w,h in 1/16 px), texture rect in texels */
+static void tsprite(u64 t0, int x, int y, int w, int h, int u0, int v0, int u1, int v1, u64 col)
+{
+	ad(TEX0_1, t0);
+	ad(PRIM, 6 | 0x10 | 0x40 | 0x100);         /* sprite, textured, blended, UV */
+	ad(RGBAQ, col);
+	ad(UV, uv(u0 * 16, v0 * 16));
+	ad(XYZ2, xy(x, y));
+	ad(UV, uv(u1 * 16, v1 * 16));
+	ad(XYZ2, xy(x + w, y + h));
+}
+static void rect(int x, int y, int w, int h, u64 col, int blend)
+{
+	ad(PRIM, 6 | (blend ? 0x40 : 0));
+	ad(RGBAQ, col);
+	ad(XYZ2, xy(x, y));
+	ad(XYZ2, xy(x + w, y + h));
+}
+/* a line drawn as a thin quad, coordinates in 1/16 px */
+static void quadline(int x0, int y0, int x1, int y1, int half16, u64 col)
+{
+	int dx = x1 - x0, dy = y1 - y0;
+	int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+	int len = ax > ay ? ax + ay / 2 : ay + ax / 2;   /* cheap length */
+	int nx, ny;
+	if (len == 0)
+		return;
+	nx = -dy * half16 / len;
+	ny = dx * half16 / len;
+	ad(PRIM, 4 | 0x40);                             /* triangle strip, blended */
+	ad(RGBAQ, col);
+	ad(XYZ2, xy(x0 + nx, y0 + ny));
+	ad(XYZ2, xy(x0 - nx, y0 - ny));
+	ad(XYZ2, xy(x1 + nx, y1 + ny));
+	ad(XYZ2, xy(x1 - nx, y1 - ny));
+}
+
+static void wait_vsync(void)
+{
+	GS_CSR = 8;
+	while (!(GS_CSR & 8))
+		;
+}
+
+/* ---- animation ------------------------------------------------------------- */
+static u32 rng = 0x0b100b10;
+static u32 rnd(void)
+{
+	rng ^= rng << 13;
+	rng ^= rng >> 17;
+	rng ^= rng << 5;
+	return rng;
+}
+static const u8 sine64[64] = {
+	64, 70, 76, 82, 88, 94, 99, 104, 108, 113, 116, 119, 122, 124, 126, 127,
+	127, 127, 126, 124, 122, 119, 116, 113, 108, 104, 99, 94, 88, 82, 76, 70,
+	64, 58, 52, 46, 40, 34, 29, 24, 20, 15, 12, 9, 6, 4, 2, 1,
+	1, 1, 2, 4, 6, 9, 12, 15, 20, 24, 29, 34, 40, 46, 52, 58 };
+
+/* star brightness 0..160 at frame f (lit at s): fast rise, overshoot, settle */
+static int star_level(int f, int s, int i)
+{
+	int t = f - s, l;
+	if (t < 0)
+		return 0;
+	if (t < 6)
+		l = t * 160 / 6;
+	else if (t < 30)
+		l = 160 - (t - 6) * 40 / 24;
+	else
+		l = 120 + (sine64[(f + i * 23) & 63] - 64) / 8;
+	return l;
+}
+
+static void draw_frame(int f, u32 fbp)
+{
+	int i;
+	pk_begin();
+	ad(FRAME_1, (u64)fbp | (10ull << 16));
+	ad(XYOFFSET_1, 0);
+	ad(SCISSOR_1, (639ull << 16) | (447ull << 48));
+	ad(TEST_1, 0x30000);
+	ad(ZBUF_1, 1ull << 32);                            /* no Z writes */
+	ad(PRMODECONT, 1);
+	ad(DTHE, 0);
+	ad(COLCLAMP, 1);                                   /* clamp, don't wrap, bright colours */
+	ad(TEX1_1, 0x60);                                  /* bilinear */
+	ad(CLAMP_1, 0x5);
+	ad(TEXFLUSH, 0);
+	ad(ALPHA_1, ALPHA_BLEND);
+
+	/* sky */
+	rect(0, 0, FB_W * 16, FB_H * 16, rgba(SKY_R, SKY_G, SKY_B, 128), 0);
+
+	/* dust: fades in over the first second, then twinkles */
+	{
+		int fade = f >= 48 ? 128 : f * 128 / 48;
+		static const u8 base[4] = { 60, 95, 150, 115 };
+		for (i = 0; i < NUM_DUST; i++) {
+			int x = dust[i * 3], y = dust[i * 3 + 1], k = dust[i * 3 + 2];
+			int lv = base[k] + (sine64[(f * (1 + (i & 3)) / 2 + i * 37) & 63] - 64) / 3;
+			int a = fade * lv / 160;
+			int s = k == 2 ? 3 * 16 : 2 * 16;
+			rect(x * 16, y * 16, s, s, rgba(lv, lv, lv + 25, a), 1);
+		}
+	}
+
+	/* constellation lines */
+	for (i = 0; i < 4; i++) {
+		const u16 *l = &line_def[i * 5];
+		int t = f - l[4];
+		int x0 = l[0], y0 = l[1], x1, y1;
+		if (t <= 0)
+			continue;
+		if (t > LINE_FRAMES)
+			t = LINE_FRAMES;
+		x1 = x0 + ((int)l[2] - x0) * t / LINE_FRAMES;
+		y1 = y0 + ((int)l[3] - y0) * t / LINE_FRAMES;
+		quadline(x0, y0, x1, y1, 40, rgba(170, 90, 30, 40));    /* soft edge */
+		quadline(x0, y0, x1, y1, 18, rgba(190, 105, 40, 128));  /* core */
+	}
+
+	/* swell: a warm glow gathering where the wordmark will land */
+	if (f >= SWELL && f < HIT + 40) {
+		int a = f < HIT ? (f - SWELL) * 70 / (HIT - SWELL) : 70 - (f - HIT) * 70 / 40;
+		int cx = (TX + TW / 2) * 16, cy = (TY + TH / 2) * 16;
+		int w = (TW + 160) * 16, h = (TH + 90) * 16;
+		ad(ALPHA_1, ALPHA_ADD);
+		tsprite(tex0(TBP_HAZE, 1, 64, 64), cx - w / 2, cy - h / 2, w, h, 0, 0, 64, 64,
+		        rgba(128, 128, 128, a));
+		ad(ALPHA_1, ALPHA_BLEND);
+	}
+
+	/* stars */
+	for (i = 0; i < 7; i++) {
+		int lv = star_level(f, star_frames[i], i);
+		int size = star_big[i] ? 64 : 32;
+		int x = star_xy16[i * 2] - size * 8, y = star_xy16[i * 2 + 1] - size * 8;
+		u64 t0 = star_big[i] ? tex0(TBP_BIG, 1, 64, 64) : tex0(TBP_SMALL, 1, 32, 32);
+		if (f >= HIT && f < HIT + 24)
+			lv += (HIT + 24 - f) * 4;
+		if (!lv)
+			continue;
+		tsprite(t0, x, y, size * 16, size * 16, 0, 0, size, size,
+		        rgba(128, 128, 128, lv > 128 ? 128 : lv));
+		if (lv > 128) {                                      /* flare */
+			ad(ALPHA_1, ALPHA_ADD);
+			tsprite(t0, x, y, size * 16, size * 16, 0, 0, size, size,
+			        rgba(128, 128, 128, lv - 128));
+			ad(ALPHA_1, ALPHA_BLEND);
+		}
+	}
+
+	/* wordmark: lands at HIT with a flash */
+	if (f >= HIT) {
+		u64 t0 = tex0(TBP_TITLE, 6, TW, TH);
+		int t = f - HIT;
+		tsprite(t0, TX * 16, TY * 16, TW * 16, TH * 16, 0, 0, TW, TH, rgba(128, 128, 128, 128));
+		if (t < 20) {
+			ad(ALPHA_1, ALPHA_ADD);
+			tsprite(t0, TX * 16, TY * 16, TW * 16, TH * 16, 0, 0, TW, TH,
+			        rgba(255, 255, 255, (20 - t) * 6));
+			ad(ALPHA_1, ALPHA_BLEND);
+		}
+		/* shine: a bright band sweeping across the letters */
+		if (f >= SHINE_AT && f < SHINE_AT + 44) {
+			int band = 40;
+			int bx = (f - SHINE_AT) * (TW + band) / 44 - band;
+			int u0 = bx < 0 ? 0 : bx, u1 = bx + band > TW ? TW : bx + band;
+			if (u1 > u0) {
+				ad(ALPHA_1, ALPHA_ADD);
+				tsprite(t0, (TX + u0) * 16, TY * 16, (u1 - u0) * 16, TH * 16, u0, 0, u1, TH,
+				        rgba(255, 240, 200, 90));
+				ad(ALPHA_1, ALPHA_BLEND);
+			}
+		}
+	}
+
+	/* URL */
+	if (f >= URL_AT) {
+		int a = f - URL_AT >= 16 ? 128 : (f - URL_AT) * 8;
+		tsprite(tex0(TBP_URL, 5, UW, UH), UX * 16, UY * 16, UW * 16, UH * 16, 0, 0, UW, UH,
+		        rgba(128, 128, 128, a));
+	}
+	pk_send();
+}
+
+int disc_find_boot(char *path, int size);
+void sound_start(void);
+
+int main(int argc, char **argv)
+{
+	int f, ps1_noted = 0;
+	(void)argc;
+	(void)argv;
+	puts_sio("# OSDSYS: Orion boot screen\n");
+	SetGsCrt(1, 2, 0);                                 /* interlaced, NTSC, field mode (448-line buffer) */
+	GSPRIV(0x00) = 0xFF25;                             /* PMODE: read circuit 1 */
+	GSPRIV(0x70) = (u64)FBP0 | (10ull << 9);
+	GSPRIV(0x80) = 652ull | (50ull << 12) | (3ull << 23) | (2559ull << 32) | (447ull << 44);
+	GSPRIV(0xE0) = 0;
+
+	upload(TBP_BIG, 1, 64, 64, tex_big);
+	upload(TBP_SMALL, 1, 32, 32, tex_small);
+	upload(TBP_HAZE, 1, 64, 64, tex_haze);
+	upload(TBP_TITLE, 6, TW, TH, tex_title);
+	upload(TBP_URL, 5, UW, UH, tex_url);
+	(void)rnd;
+	draw_frame(0, FBP1);                               /* the empty sky while the sound loads */
+	wait_vsync();
+	GSPRIV(0x70) = (u64)FBP1 | (10ull << 9);
+	sound_start();
+
+	for (f = 0;; f++) {
+		u32 back = (f & 1) ? FBP0 : FBP1;
+		draw_frame(f, back);
+		wait_vsync();
+		GSPRIV(0x70) = (u64)back | (10ull << 9);
+		if (f == DONE)
+			puts_sio("# OSDSYS: boot screen done\n");
+		/* once the screen has played, look for a disc every two seconds */
+		if (f >= DONE + 30 && (f - DONE - 30) % 120 == 0) {
+			static char path[256];
+			int r = disc_find_boot(path, sizeof(path));
+			if (r > 0) {
+				puts_sio("# OSDSYS: booting ");
+				puts_sio(path);
+				puts_sio("\n");
+				LoadExecPS2(path);
+			} else if (r < 0 && !ps1_noted) {
+				puts_sio("# OSDSYS: PlayStation 1 discs are not supported\n");
+				ps1_noted = 1;
+			}
+		}
+	}
+	return 0;
+}

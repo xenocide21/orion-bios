@@ -1,0 +1,209 @@
+diff --git a/iop/cdvd/cdvdman/src/cdvdman.c b/iop/cdvd/cdvdman/src/cdvdman.c
+index b3fb46d..2b292bb 100644
+--- a/iop/cdvd/cdvdman/src/cdvdman.c
++++ b/iop/cdvd/cdvdman/src/cdvdman.c
+@@ -2690,31 +2690,37 @@ static int CdSearchFileInner(cdvdman_filetbl_entry_t *fp, const char *name, int
+ 	{
+ 		return 0;
+ 	}
+-	name_buf[0] = 0;
++	/* Walk "\DIR\SUB\FILE;1": each component before the last is a
++	 * directory looked up in the path table (the root is entry 1), the
++	 * last is the file name. */
+ 	parent_level = 1;
+-	j = 0;
+-	for ( i = 0; i < 8 && name[i]; i += 1 )
++	name += 1;
++	for ( i = 0;; i += 1 )
+ 	{
+-		for ( j = 0; name[i + j] != '\\'; j += 1 )
++		for ( j = 0; name[j] && name[j] != '\\'; j += 1 )
+ 		{
+-			name_buf[j] = name[i + j];
++			if ( j >= sizeof(name_buf) - 1 )
++				return 0;
++			name_buf[j] = name[j];
+ 		}
+ 		name_buf[j] = 0;
++		if ( !name[j] )
++			break;
++		if ( i >= 8 )
++		{
++			VERBOSE_PRINTF(1, "%s: path level (%d) error\n", name, i);
++			return 0;
++		}
+ 		parent_level = cdvdman_finddir(parent_level, name_buf);
+ 		if ( parent_level == -1 )
+ 		{
+-			name_buf[0] = 0;
+-			break;
++			VERBOSE_PRINTF(1, "%s: dir was not found\n", name);
++			return 0;
+ 		}
+-	}
+-	if ( i >= 8 )
+-	{
+-		VERBOSE_PRINTF(1, "%s: path level (%d) error\n", name, i);
+-		return 0;
++		name += j + 1;
+ 	}
+ 	if ( !name_buf[0] )
+ 	{
+-		VERBOSE_PRINTF(1, "%s: dir was not found\n", name);
+ 		return 0;
+ 	}
+ 	name_buf[j] = 0;
+@@ -3144,7 +3150,8 @@ static int disc_read(int size, int loc, void *buffer, int layer)
+ 			return 0;
+ 		}
+ 		sceCdSync(3);
+-		if ( sceCdGetError() != SCECdErNO )
++		/* success is no error */
++		if ( sceCdGetError() == SCECdErNO )
+ 		{
+ 			return size;
+ 		}
+@@ -5158,20 +5165,19 @@ static void cdvdman_write_scmd(cdvdman_internal_struct_t *s)
+ 				}
+ 			}
+ 		}
++		/* read results until the mechacon reports none left; more than
++		 * expected is an overflow (same as cdvdman_send_scmd2) */
+ 		overflowcond = 0;
+-		for ( j = 0; j < (u8)s->m_rdlen; j += 1 )
++		for ( j = 0; !(dev5_mmio_hwport->m_dev5_reg_017 & 0x40); j += 1 )
+ 		{
+-			if ( (dev5_mmio_hwport->m_dev5_reg_017 & 0x40) )
++			if ( j >= (u8)s->m_rdlen )
+ 			{
++				overflowcond = 1;
++				VERBOSE_KPRINTF(1, "Prev Cmd Result Over Flow\n", rdptr1);
+ 				break;
+ 			}
+ 			rdptr1[j] = dev5_mmio_hwport->m_dev5_reg_018;
+ 		}
+-		if ( j >= (u8)s->m_rdlen )
+-		{
+-			overflowcond = 1;
+-			VERBOSE_KPRINTF(1, "Prev Cmd Result Over Flow\n", rdptr1);
+-		}
+ 		rdcnt = j;
+ 		if ( (!overflowcond && j >= (u8)s->m_rdlen) || s->m_rdlen == 16 )
+ 		{
+@@ -5580,7 +5586,8 @@ static int intrh_dma_3(void *userdata)
+ 		s->m_dma3_param.m_dma3_msectors,
+ 		s->m_cdvdman_dma3sec,
+ 		&g_cdvdman_istruct);
+-	dmacbres = s->m_dma3_param.m_dma3_callback ? s->m_dma3_param.m_dma3_callback() : 1;
++	/* the read callbacks (read_cdvd_cb) take the internal state */
++	dmacbres = s->m_dma3_param.m_dma3_callback ? ((int (*)(cdvdman_internal_struct_t *))s->m_dma3_param.m_dma3_callback)(s) : 1;
+ 	s->m_cdvdman_dma3sec += s->m_dma3_param.m_dma3_csectors;
+ 	s->m_dma3_param.m_dma3_csectors = ((u32)s->m_read_chunk > (u32)s->m_dma3_param.m_dma3_msectors) ?
+ 																			(u32)s->m_dma3_param.m_dma3_msectors :
+diff --git a/iop/system/igreeting/src/igreeting.c b/iop/system/igreeting/src/igreeting.c
+index dfa09e3..16e01f4 100644
+--- a/iop/system/igreeting/src/igreeting.c
++++ b/iop/system/igreeting/src/igreeting.c
+@@ -411,9 +411,10 @@ GetFileStatFromImage(const struct RomImgData *rid, const char *filename, struct
+ 		cur_romdir_name[i] = filename[i];
+ 	}
+ 	for ( RomdirStart = (const struct RomDirEntry *)rid->RomdirStart;
+-				(u32 *)(RomdirStart->name) != (u32 *)(cur_romdir_name)
+-				&& (u32 *)(RomdirStart->name + 4) != (u32 *)(cur_romdir_name + 4)
+-				&& (u16 *)(RomdirStart->name + 8) != (u16 *)(cur_romdir_name + 8);
++				*(const u32 *)(RomdirStart->name)
++				&& (*(const u32 *)(RomdirStart->name) != *(u32 *)(cur_romdir_name)
++						|| *(const u32 *)(RomdirStart->name + 4) != *(u32 *)(cur_romdir_name + 4)
++						|| *(const u16 *)(RomdirStart->name + 8) != *(u16 *)(cur_romdir_name + 8));
+ 				RomdirStart += 1 )
+ 	{
+ 		cur_addr_aligned += ((RomdirStart->size) + 15) & 0xFFFFFFF0;
+diff --git a/iop/system/intrman/src/intrman.c b/iop/system/intrman/src/intrman.c
+index 9eb81d4..a85cf02 100644
+--- a/iop/system/intrman/src/intrman.c
++++ b/iop/system/intrman/src/intrman.c
+@@ -578,7 +578,7 @@ int dma_interrupt_handler(void *userdata)
+ 		dma2_intr_flags = ((iop_mmio_hwport->dmac2.dicr2 & masked_icr_2_tmp) >> 24) & 0x3F;
+ #endif
+ 		dma1_intr_flags_tmp = iop_mmio_hwport->dmac1.dicr1 & masked_icr_1_tmp;
+-		dma1_intr_flags = ((dma1_intr_flags_tmp & 0xFF00) >> 8) & 0x7F;
++		dma1_intr_flags = (dma1_intr_flags_tmp >> 24) & 0x7F;   /* DICR channel flags, bits 24-30 */
+ 		bus_error_intr_flag = (dma1_intr_flags_tmp >> 15) & 1;
+ #ifndef BUILDING_INTRMANP
+ 		dmac2_enable_set(p_intrman_internals, 2);
+diff --git a/iop/system/loadcore/src/loadcore.c b/iop/system/loadcore/src/loadcore.c
+index 4a2c22d..de32041 100644
+--- a/iop/system/loadcore/src/loadcore.c
++++ b/iop/system/loadcore/src/loadcore.c
+@@ -431,8 +431,10 @@ void loadcore_init(boot_params *in_params)
+ 						iop_init_entry_t next;
+ 
+ 						next.callback = (void *)*stack_reboot_handlers;
++						/* the last priority-3 handler is told there is no next one
++						 * (THREADMAN's then keeps the boot thread alive) */
+ 						if ( i == 3 )
+-							next.callback = (void *)*reboot_handler_ptr;
++							next.callback = (void *)reboot_handler_ptr[2];
+ 						SetGP((void *)reboot_handler_ptr[1]);
+ 						((BootupCallback_t)(*reboot_handler_ptr & (~3)))(&next, 1);
+ 					}
+@@ -806,7 +808,7 @@ int LinkLibraryEntries(void *addr, int size)
+ 	{
+ 		struct irx_import_table *importtmp1;
+ 
+-		importtmp1 = (struct irx_import_table *)((u32 *)addr)[i];
++		importtmp1 = (struct irx_import_table *)&((u32 *)addr)[i];
+ 		if ( importtmp1->magic == 0x41E00000 && CheckCallerStub(importtmp1) && (importtmp1->mode & 7) == 0 )
+ 		{
+ 			if ( aLinkLibEntries(importtmp1) )
+@@ -1056,7 +1058,8 @@ static int aUnLinkLibEntries(struct irx_import_table *a1, const struct irx_impor
+ static void lc_memset32(int *b, int c, int len)
+ {
+ 	int i;
+-	for ( i = 0; i < len; i += 1 )
++	/* len is in bytes (callers pass block sizes) */
++	for ( i = 0; i < len / 4; i += 1 )
+ 	{
+ 		b[i] = c;
+ 	}
+diff --git a/iop/system/modload/src/modload.c b/iop/system/modload/src/modload.c
+index 2459ac3..50b83fd 100644
+--- a/iop/system/modload/src/modload.c
++++ b/iop/system/modload/src/modload.c
+@@ -1598,7 +1598,8 @@ static void *read_entire_loadfile(
+ 		functbl->close(userdata, module_fd);
+ 		return NULL;
+ 	}
+-	if ( seek_read(functbl, userdata, module_fd, 0, tmp_mem, module_filesize, result_out) == 0 )
++	/* seek_read returns 0 on success */
++	if ( seek_read(functbl, userdata, module_fd, 0, tmp_mem, module_filesize, result_out) != 0 )
+ 	{
+ 		CpuSuspendIntr(&state);
+ 		FreeSysMemory(tmp_mem);
+diff --git a/iop/system/stdio/src/exports.tab b/iop/system/stdio/src/exports.tab
+index ecaab95..f11b82a 100644
+--- a/iop/system/stdio/src/exports.tab
++++ b/iop/system/stdio/src/exports.tab
+@@ -1,5 +1,5 @@
+ 
+-DECLARE_EXPORT_TABLE(stdio, 1, 2)
++DECLARE_EXPORT_TABLE(stdio, 1, 3)
+ 	DECLARE_EXPORT(_start)
+ 	DECLARE_EXPORT(_retonly)
+ 	DECLARE_EXPORT(_retonly)
+diff --git a/iop/system/sysmem/src/sysmem.c b/iop/system/sysmem/src/sysmem.c
+index 7a1327a..ffb35dc 100644
+--- a/iop/system/sysmem/src/sysmem.c
++++ b/iop/system/sysmem/src/sysmem.c
+@@ -462,8 +462,10 @@ static void updateSmemCtlBlk(void)
+ 	sysmem_alloc_table_t *alloclist;
+ 
+ 	g_sysmem_internals.m_smemupdate_cur += 1;
++	/* when the last table is nearly full, chain a new one onto it */
+ 	for ( alloclist = g_sysmem_internals.m_alloclist; alloclist->m_next; alloclist = alloclist->m_next )
+-		if ( alloclist->m_blkarray[(sizeof(alloclist->m_blkarray) / sizeof(alloclist->m_blkarray[0])) - 4].m_info.m_size )
++		;
++	if ( alloclist->m_blkarray[(sizeof(alloclist->m_blkarray) / sizeof(alloclist->m_blkarray[0])) - 4].m_info.m_size )
+ 		{
+ 			alloclist->m_next =
+ 				(sysmem_alloc_table_t *)allocSysMemory_internal(ALLOC_FIRST, sizeof(sysmem_alloc_table_t), NULL);

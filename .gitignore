@@ -10,3 +10,14 @@ gba/test/*.gba
 lynx/test/expect
 lynx/test/*.lnx
 lynx/test/*.expect
+ps2/out/
+ps2/**/obj/
+ps2/**/irx/
+ps2/ee/lib/*.a
+ps2/tools/spuadpcm
+ps2/reset/reset.bin
+ps2/iop/iopboot/iopboot.bin
+ps2/iop/orionsnd/src/snd_data.c
+ps2/iop/orionsnd/*.wav
+ps2/ee/osdsys/osd_assets.h
+ps2/test/disc/*.iso
