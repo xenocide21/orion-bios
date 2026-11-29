@@ -1,0 +1,147 @@
+--- a/src/emulator.c
++++ b/src/emulator.c
+@@ -689,6 +689,9 @@
+   Bool is_sgb;
+   Bool ext_ram_updated;
+   EmulatorEvent event;
++  /* Orion: keep this LAST. Save states from before boot ROM support are one
++   * field shorter; zero-filling the tail loads them with the boot ROM off. */
++  Bool boot_rom_active;
+ } EmulatorState;
+ 
+ const size_t s_emulator_state_size = sizeof(EmulatorState);
+@@ -704,7 +707,10 @@
+ #define BREAKPOINTS_MASK (BREAKPOINTS_BIT_SIZE - 1)
+ #define BREAKPOINTS_BANK_SHIFT (16 - BREAKPOINTS_SHIFT)
+ #endif
++#define BOOT_ROM_MAX_SIZE 0x900
+ struct Emulator {
++  u8 boot_rom[BOOT_ROM_MAX_SIZE]; /* Orion: copy of the boot ROM in use */
++  u32 boot_rom_size;              /* Orion: 0 if none */
+   u8 serial_in; /* Orion: byte shifted in during internal-clock transfer */
+   Bool serial_hold; /* Orion: internal transfer waits for the host */
+   EmulatorConfig config;
+@@ -1956,11 +1962,21 @@
+   return DMA.state != DMA_ACTIVE || (addr & 0xff00) != 0xfe00;
+ }
+ 
++/* Orion: is |addr| (< $4000) currently covered by the boot ROM? */
++static inline Bool boot_rom_covers(Emulator* e, Address addr) {
++  return e->state.boot_rom_active &&
++         (addr < 0x100 || (addr >= 0x200 && addr < e->boot_rom_size));
++}
++
+ static u8 read_u8_pair(Emulator* e, MemoryTypeAddressPair pair, Bool raw) {
+   switch (pair.type) {
+     /* Take advantage of the fact that MEMORY_MAP_ROM9 is 0, and ROM1 is 1 when
+      * indexing into rom_base. */
+     case MEMORY_MAP_ROM0:
++      if (UNLIKELY(boot_rom_covers(e, pair.addr))) {
++        return e->boot_rom[pair.addr];
++      }
++      /* fallthrough */
+     case MEMORY_MAP_ROM1: {
+       u32 rom_addr = MMAP_STATE.rom_base[pair.type] | pair.addr;
+       assert(rom_addr < e->cart_info->size);
+@@ -2009,6 +2025,9 @@
+     return INVALID_READ_BYTE;
+   }
+   if (LIKELY(addr < 0x8000)) {
++    if (UNLIKELY(boot_rom_covers(e, addr))) {
++      return e->boot_rom[addr];
++    }
+     u32 bank = addr >> ROM_BANK_SHIFT;
+     u32 rom_addr = MMAP_STATE.rom_base[bank] | (addr & ADDR_MASK_16K);
+     u8 value = e->cart_info->data[rom_addr];
+@@ -2918,6 +2937,9 @@
+     case IO_IE_ADDR:
+       INTR.ie = value;
+       break;
++    case 0x50: /* Orion: BOOT - any write unmaps the boot ROM for good. */
++      e->state.boot_rom_active = FALSE;
++      break;
+     default:
+       HOOK(write_io_ignored_as, addr, get_io_reg_string(addr), value);
+       break;
+@@ -4937,6 +4959,30 @@
+                                 e->cart_info->cgb_flag == CGB_FLAG_REQUIRED);
+   IS_SGB = !init->force_dmg && !IS_CGB &&
+            e->cart_info->sgb_flag == SGB_FLAG_SUPPORTED;
++  /* Orion: pick the boot ROM for this mode, if one was given. */
++  const FileData* boot = IS_CGB ? &init->cgb_boot_rom : &init->dmg_boot_rom;
++  u32 want = IS_CGB ? 0x900 : 0x100;
++  e->boot_rom_size = 0;
++  if (boot->data && boot->size == want) {
++    memcpy(e->boot_rom, boot->data, want);
++    e->boot_rom_size = want;
++  }
++  if (e->boot_rom_size) {
++    /* Power-on state: everything zero, LCD and sound off, PC = $0000. */
++    e->state.boot_rom_active = TRUE;
++    INTR.ime = FALSE;
++    TIMER.next_intr_ticks = SERIAL.next_intr_ticks =
++        e->state.next_intr_ticks = INVALID_TICKS;
++    WRAM.offset = 0x1000;
++    write_apu(e, APU_NR52_ADDR, 0x00);
++    APU.initialized = TRUE;
++    memcpy(&WAVE.ram, s_initial_wave_ram, WAVE_RAM_SIZE);
++    write_io(e, IO_LCDC_ADDR, 0x00);
++    write_io(e, IO_IF_ADDR, 0x0);
++    write_io(e, IO_IE_ADDR, 0x0);
++    HDMA.blocks = 0xff;
++    goto palettes;
++  }
+   set_af_reg(e, 0xb0);
+   REG.A = IS_CGB ? 0x11 : 0x01;
+   REG.BC = 0x0013;
+@@ -4973,6 +5019,7 @@
+   write_io(e, IO_IE_ADDR, 0x0);
+   HDMA.blocks = 0xff;
+ 
++palettes:
+   /* Set initial DMG/SGB palettes */
+   emulator_set_builtin_palette(e, init->builtin_palette);
+ 
+@@ -5089,6 +5136,8 @@
+ }
+ 
+ Result emulator_read_state(Emulator* e, const FileData* file_data) {
++  /* Orion: the caller zero-fills a pre-boot-ROM state into a full-size
++   * buffer, so boot_rom_active reads FALSE for those. */
+   CHECK_MSG(file_data->size == sizeof(EmulatorState),
+             "save state file is wrong size: %ld, expected %ld.\n",
+             (long)file_data->size, (long)sizeof(EmulatorState));
+--- a/src/emulator.h
++++ b/src/emulator.h
+@@ -169,6 +169,12 @@
+   u32 builtin_palette;
+   Bool force_dmg;
+   CgbColorCurve cgb_color_curve;
++  /* Orion: optional boot ROMs. When the one matching the cart's mode is
++   * present the emulator starts at $0000 in power-on state and runs it; the
++   * boot ROM unmaps itself by writing to $FF50. DMG: 256 bytes. CGB: 2304
++   * bytes ($0000-$00FF and $0200-$08FF; $0100-$01FF is never used). */
++  FileData dmg_boot_rom;
++  FileData cgb_boot_rom;
+ } EmulatorInit;
+ 
+ typedef struct EmulatorConfig {
+--- a/src/emscripten/wrapper.c
++++ b/src/emscripten/wrapper.c
+@@ -27,6 +27,16 @@
+ static EmulatorInit s_init;
+ static JoypadButtons s_buttons;
+ 
++/* Orion: call before emulator_new_simple. Pass 0/0 for a ROM you don't have.
++ * The data must stay valid until emulator_new_simple returns. */
++void emulator_set_boot_roms(void* dmg_data, size_t dmg_size, void* cgb_data,
++                            size_t cgb_size) {
++  s_init.dmg_boot_rom.data = dmg_data;
++  s_init.dmg_boot_rom.size = dmg_size;
++  s_init.cgb_boot_rom.data = cgb_data;
++  s_init.cgb_boot_rom.size = cgb_size;
++}
++
+ Emulator* emulator_new_simple(void* rom_data, size_t rom_size,
+                               int audio_frequency, int audio_frames,
+                               CgbColorCurve cgb_color_curve) {

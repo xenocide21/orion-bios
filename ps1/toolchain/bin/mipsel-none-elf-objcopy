@@ -1,0 +1,35 @@
+#!/usr/bin/env python3
+# objcopy shim: "-I binary" blobs become .incbin assembly built by clang (llvm-objcopy
+# tags them with the wrong MIPS ABI); everything else goes to llvm-objcopy.
+import sys, os, re, subprocess, tempfile
+a = sys.argv[1:]
+if '-I' in a and a[a.index('-I')+1] == 'binary':
+    align = 4; section = '.data'; flags = 'aw'
+    pos = []
+    i = 0
+    while i < len(a):
+        x = a[i]
+        if x in ('-I','-O','-B'): i += 2; continue
+        if x == '--set-section-alignment': align = int(a[i+1].split('=')[1]); i += 2; continue
+        if x == '--rename-section':
+            spec = a[i+1].split('=')[1].split(','); section = spec[0]
+            flags = 'a' if 'readonly' in spec else 'aw'; i += 2; continue
+        pos.append(x); i += 1
+    src, dst = pos
+    sym = '_binary_' + re.sub(r'[^A-Za-z0-9_]', '_', src)
+    asm = f'''.section {section}, "{flags}", @progbits
+.balign {align}
+.global {sym}_start
+.global {sym}_end
+{sym}_start:
+.incbin "{os.path.abspath(src)}"
+{sym}_end:
+.global {sym}_size
+.set {sym}_size, {sym}_end - {sym}_start
+'''
+    with tempfile.NamedTemporaryFile('w', suffix='.s', delete=False) as t:
+        t.write(asm); tn = t.name
+    r = subprocess.call(['clang','--target=mipsel-none-elf','-march=mips1','-mabi=32','-EL','-msoft-float',
+        '-mno-abicalls','-fno-pic','-G0','-c','-o',dst,tn])
+    os.unlink(tn); sys.exit(r)
+os.execvp('llvm-objcopy', ['llvm-objcopy'] + a)

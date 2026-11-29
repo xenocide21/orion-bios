@@ -1,0 +1,901 @@
+diff --git a/common/crt0/crt0.s b/common/crt0/crt0.s
+index 3cd5306..d46971a 100644
+--- a/common/crt0/crt0.s
++++ b/common/crt0/crt0.s
+@@ -64,7 +64,7 @@ _store_dev8:
+ 
+ _bss_init:
+     sw    $0, 0($t0)
+-    addiu $t0, 4
++    addiu $t0, $t0, 4
+     bne   $t0, $t1, _bss_init
+     nop
+ 
+diff --git a/common/crt0/crt0cxx.s b/common/crt0/crt0cxx.s
+index 26cb997..bb167f8 100644
+--- a/common/crt0/crt0cxx.s
++++ b/common/crt0/crt0cxx.s
+@@ -53,7 +53,7 @@ _store_dev8:
+ 
+ _bss_init:
+     sw    $0, 0($t0)
+-    addiu $t0, 4
++    addiu $t0, $t0, 4
+     bne   $t0, $t1, _bss_init
+     nop
+ 
+diff --git a/common/crt0/memory-s.s b/common/crt0/memory-s.s
+index 65933ec..acfa9be 100644
+--- a/common/crt0/memory-s.s
++++ b/common/crt0/memory-s.s
+@@ -80,7 +80,7 @@ __wrap_memcpy:
+ 
+     /* Check if both source and destination are aligned to 4 bytes */
+     xor    $t8, $a0, $a1
+-    andi   $t8, 3
++    andi   $t8, $t8, 3
+     bnez   $t8, .Lmemcpy_unaligned
+ 
+     /* Copy the first, potentially unaligned bytes */
+@@ -99,12 +99,12 @@ __wrap_memcpy:
+        loses the final block on exact multiples of 32. */
+     addu   $a3, $a1, $a2
+     bltu   $a2, 32, .Lmemcpy_last32_aligned
+-    andi   $a2, 31
++    andi   $a2, $a2, 31
+     subu   $a3, $a2
+ 
+ .Lmemcpy_loop32_aligned:
+-    addiu  $a1, 32
+-    addiu  $a0, 32
++    addiu  $a1, $a1, 32
++    addiu  $a0, $a0, 32
+     lw     $t0, -32($a1)
+     lw     $t1, -28($a1)
+     lw     $t2, -24($a1)
+@@ -126,13 +126,13 @@ __wrap_memcpy:
+ .Lmemcpy_last32_aligned:
+     bltu   $a2, 4, .Lmemcpy_last4
+     addu   $a3, $a1, $a2
+-    andi   $a2, 3
++    andi   $a2, $a2, 3
+     subu   $a3, $a2
+ 
+ .Lmemcpy_loop4_aligned:
+     lw     $t0, 0($a1)
+-    addiu  $a1, 4
+-    addiu  $a0, 4
++    addiu  $a1, $a1, 4
++    addiu  $a0, $a0, 4
+     bltu   $a1, $a3, .Lmemcpy_loop4_aligned
+     sw     $t0, -4($a0)
+ 
+@@ -145,8 +145,7 @@ __wrap_memcpy:
+     li     $t4, 4
+     andi   $v1, $a1, 3
+     subu   $t4, $v1
+-    sll    $v1, 2
+-
++    sll    $v1, $v1, 2
+     la     $t5, .Lmemcpy_read_first4
+     addu   $t5, $v1
+     jr     $t5
+@@ -173,7 +172,7 @@ __wrap_memcpy:
+        exactly once whatever the length. */
+     addu   $a3, $a1, $a2
+     bltu   $a2, 32, .Lmemcpy_last32_unaligned
+-    andi   $a2, 31
++    andi   $a2, $a2, 31
+     subu   $a3, $a2
+ 
+ .Lmemcpy_loop32_unaligned:
+@@ -185,7 +184,7 @@ __wrap_memcpy:
+     lw     $t5, 20($a1)
+     lw     $t6, 24($a1)
+     lw     $t7, 28($a1)
+-    addiu  $a1, 32
++    addiu  $a1, $a1, 32
+     swr    $t0, 0($a0)
+     swl    $t0, 3($a0)
+     swr    $t1, 4($a0)
+@@ -203,18 +202,17 @@ __wrap_memcpy:
+     swr    $t7, 28($a0)
+     swl    $t7, 31($a0)
+     bltu   $a1, $a3, .Lmemcpy_loop32_unaligned
+-    addiu  $a0, 32
+-
++    addiu  $a0, $a0, 32
+ .Lmemcpy_last32_unaligned:
+     bltu   $a2, 4, .Lmemcpy_last4
+     addu   $a3, $a1, $a2
+-    andi   $a2, 3
++    andi   $a2, $a2, 3
+     subu   $a3, $a2
+ 
+ .Lmemcpy_loop4_unaligned:
+     lw     $t0, 0($a1)
+-    addiu  $a1, 4
+-    addiu  $a0, 4
++    addiu  $a1, $a1, 4
++    addiu  $a0, $a0, 4
+     swr    $t0, -4($a0)
+     bltu   $a1, $a3, .Lmemcpy_loop4_unaligned
+     swl    $t0, -1($a0)
+@@ -225,13 +223,12 @@ __wrap_memcpy:
+ 
+     /* Copy the last few bytes */
+ .Lmemcpy_loop1:
+-    addiu  $a2, -1
++    addiu  $a2, $a2, -1
+     lb     $t0, 0($a1)
+-    addiu  $a1, 1
++    addiu  $a1, $a1, 1
+     sb     $t0, 0($a0)
+     bnez   $a2, .Lmemcpy_loop1
+-    addiu  $a0, 1
+-
++    addiu  $a0, $a0, 1
+ .Lmemcpy_done:
+     jr     $ra
+     nop
+@@ -250,11 +247,10 @@ memcpy:
+ 
+ 1:
+     lbu    $v1, 0($a1)
+-    addiu  $a1, 1
++    addiu  $a1, $a1, 1
+     sb     $v1, 0($a0)
+     bne    $a1, $a3, 1b
+-    addiu  $a0, 1
+-
++    addiu  $a0, $a0, 1
+ 2:
+     jr     $ra
+     nop
+@@ -269,7 +265,7 @@ __wrap_memset:
+     bltu   $a2, 4, .Lmemset_last4
+     move   $v0, $a0
+ 
+-    andi   $a1, 255
++    andi   $a1, $a1, 255
+     sll    $v1, $a1, 8
+     or     $a1, $v1
+     sll    $v1, $a1, 16
+@@ -289,11 +285,11 @@ __wrap_memset:
+     /* $a3 = destination + the largest multiple of 16 that fits in the count. */
+     addu   $a3, $a0, $a2
+     bltu   $a2, 16, .Lmemset_last16
+-    andi   $a2, 15
++    andi   $a2, $a2, 15
+     subu   $a3, $a2
+ 
+ .Lmemset_loop16:
+-    addiu  $a0, 16
++    addiu  $a0, $a0, 16
+     sw     $a1, -16($a0)
+     sw     $a1, -12($a0)
+     sw     $a1, -8($a0)
+@@ -303,11 +299,11 @@ __wrap_memset:
+ .Lmemset_last16:
+     bltu   $a2, 4, .Lmemset_last4
+     addu   $a3, $a0, $a2
+-    andi   $a2, 3
++    andi   $a2, $a2, 3
+     subu   $a3, $a2
+ 
+ .Lmemset_loop4:
+-    addiu  $a0, 4
++    addiu  $a0, $a0, 4
+     bltu   $a0, $a3, .Lmemset_loop4
+     sw     $a1, -4($a0)
+ 
+@@ -316,11 +312,10 @@ __wrap_memset:
+     nop
+ 
+ .Lmemset_loop1:
+-    addiu  $a2, -1
++    addiu  $a2, $a2, -1
+     sb     $a1, 0($a0)
+     bnez   $a2, .Lmemset_loop1
+-    addiu  $a0, 1
+-
++    addiu  $a0, $a0, 1
+ .Lmemset_done:
+     jr     $ra
+     nop
+diff --git a/common/hardware/flushcache.s b/common/hardware/flushcache.s
+index 975c85c..d416273 100644
+--- a/common/hardware/flushcache.s
++++ b/common/hardware/flushcache.s
+@@ -122,9 +122,7 @@ flushCache:
+     sw    $0, 0x60($t3)
+     sw    $0, 0x70($t3)
+     bne   $t3, $t4, 1b
+-    addiu $t3, 0x80
+-
+-    /* Un-isolate the cache, before restoring BIU_CONFIG. */
++    addiu $t3, $t3, 0x80/* Un-isolate the cache, before restoring BIU_CONFIG. */
+     mtc0  $0, $12
+ 
+     /* Restore BIU_CONFIG to normal: 0x0001e988.
+@@ -132,7 +130,7 @@ flushCache:
+        This clears TAG (bit 2), sets DS (bit 7), and keeps everything
+        else the same: RAM | DS | IBLKSZ_4 | IS1 | RDPRI | NOPAD |
+        BGNT | LDSCH. */
+-    addiu $t2, 0x7c
++    addiu $t2, $t2, 0x7c
+     sw    $t2, %lo(BIU_CONFIG)($t5)
+ 
+     /* Restore COP0 Status (re-enables interrupts if they were enabled)
+diff --git a/common/psxlibc/fastmemset.s b/common/psxlibc/fastmemset.s
+index 57ab1f6..e9e37b0 100644
+--- a/common/psxlibc/fastmemset.s
++++ b/common/psxlibc/fastmemset.s
+@@ -56,8 +56,7 @@ fastMemset:
+     move    $v0, $a0
+ 
+     bltu    $a2, 4, .Lfast_bytes
+-    andi    $a1, 255
+-
++    andi    $a1, $a1, 255
+     sll     $v1, $a1, 8
+     or      $a1, $v1
+     sll     $v1, $a1, 16
+@@ -78,11 +77,11 @@ fastMemset:
+        not lose its final block. */
+     addu    $a3, $a0, $a2
+     bltu    $a2, 16, .Lfast_words
+-    andi    $a2, 15
++    andi    $a2, $a2, 15
+     subu    $a3, $a2
+ 
+ .Lfast_loop16:
+-    addiu   $a0, 16
++    addiu   $a0, $a0, 16
+     sw      $a1, -16($a0)
+     sw      $a1, -12($a0)
+     sw      $a1, -8($a0)
+@@ -92,11 +91,11 @@ fastMemset:
+ .Lfast_words:
+     bltu    $a2, 4, .Lfast_bytes
+     addu    $a3, $a0, $a2
+-    andi    $a2, 3
++    andi    $a2, $a2, 3
+     subu    $a3, $a2
+ 
+ .Lfast_loop4:
+-    addiu   $a0, 4
++    addiu   $a0, $a0, 4
+     bltu    $a0, $a3, .Lfast_loop4
+     sw      $a1, -4($a0)
+ 
+@@ -105,11 +104,10 @@ fastMemset:
+     nop
+ 
+ .Lfast_loop1:
+-    addiu   $a2, -1
++    addiu   $a2, $a2, -1
+     sb      $a1, 0($a0)
+     bnez    $a2, .Lfast_loop1
+-    addiu   $a0, 1
+-
++    addiu   $a0, $a0, 1
+ .Lfast_done:
+     jr      $ra
+     nop
+diff --git a/common/psxlibc/ucontext.s b/common/psxlibc/ucontext.s
+index f6b10f4..869ab22 100644
+--- a/common/psxlibc/ucontext.s
++++ b/common/psxlibc/ucontext.s
+@@ -110,7 +110,7 @@ makecontext:
+     sw    $a1, FUNCPTR($a0)
+     sw    $a2, ARGPTR($a0)
+     sw    $a0, S0PTR($a0)
+-    addiu $t0, -16
++    addiu $t0, $t0, -16
+     addu  $v1, $t0
+     sw    $v1, SPPTR($a0)
+     jr    $ra
+diff --git a/openbios/boot/psx.s b/openbios/boot/psx.s
+index 97a9d40..b371b7b 100644
+--- a/openbios/boot/psx.s
++++ b/openbios/boot/psx.s
+@@ -196,8 +196,8 @@ _boot:
+ data_copy:
+     lw    $t3, 0($t2)
+     sw    $t3, 0($t0)
+-    addiu $t0, 4
+-    addiu $t2, 4
++    addiu $t0, $t0, 4
++    addiu $t2, $t2, 4
+     bne   $t0, $t1, data_copy
+ 
+ data_copy_skip:
+@@ -208,7 +208,7 @@ data_copy_skip:
+ 
+ bss_init:
+     sw    $0, 0($t0)
+-    addiu $t0, 4
++    addiu $t0, $t0, 4
+     bne   $t0, $t1, bss_init
+ 
+ bss_init_skip:
+diff --git a/openbios/boot/system573.s b/openbios/boot/system573.s
+index ff62513..3c8278d 100644
+--- a/openbios/boot/system573.s
++++ b/openbios/boot/system573.s
+@@ -208,8 +208,8 @@ old_board_revision:
+ data_copy:
+     lw    $t3, 0($t2)
+     sw    $t3, 0($t0)
+-    addiu $t0, 4
+-    addiu $t2, 4
++    addiu $t0, $t0, 4
++    addiu $t2, $t2, 4
+     bne   $t0, $t1, data_copy
+ 
+ data_copy_skip:
+@@ -220,7 +220,7 @@ data_copy_skip:
+ 
+ bss_init:
+     sw    $0, 0($t0)
+-    addiu $t0, 4
++    addiu $t0, $t0, 4
+     bne   $t0, $t1, bss_init
+ 
+ bss_init_skip:
+diff --git a/openbios/boot/zn1.s b/openbios/boot/zn1.s
+index dc80a3d..885f69c 100644
+--- a/openbios/boot/zn1.s
++++ b/openbios/boot/zn1.s
+@@ -121,8 +121,8 @@ _boot:
+        accordingly. */
+     lbu   $t1, ZN_BOARD_CONFIG
+     la    $t0, _zn1_ram_configs
+-    andi  $t1, 3
+-    sll   $t1, 1
++    andi  $t1, $t1, 3
++    sll   $t1, $t1, 1
+     addu  $t0, $t1
+ 
+     lhu   $t0, 0($t0)
+@@ -208,8 +208,8 @@ _boot:
+ data_copy:
+     lw    $t3, 0($t2)
+     sw    $t3, 0($t0)
+-    addiu $t0, 4
+-    addiu $t2, 4
++    addiu $t0, $t0, 4
++    addiu $t2, $t2, 4
+     bne   $t0, $t1, data_copy
+ 
+ data_copy_skip:
+@@ -220,7 +220,7 @@ data_copy_skip:
+ 
+ bss_init:
+     sw    $0, 0($t0)
+-    addiu $t0, 4
++    addiu $t0, $t0, 4
+     bne   $t0, $t1, bss_init
+ 
+ bss_init_skip:
+@@ -231,7 +231,7 @@ bss_init_skip:
+     /* set __globals60.ramsize */
+     lbu   $t1, ZN_BOARD_CONFIG
+     la    $t0, _zn1_ram_sizes
+-    andi  $t1, 3
++    andi  $t1, $t1, 3
+     addu  $t0, $t1
+ 
+     lbu   $t0, 0($t0)
+diff --git a/openbios/boot/zn2.s b/openbios/boot/zn2.s
+index 7a62096..379466d 100644
+--- a/openbios/boot/zn2.s
++++ b/openbios/boot/zn2.s
+@@ -125,8 +125,8 @@ _boot:
+        accordingly. */
+     lbu   $t1, ZN_BOARD_CONFIG
+     la    $t0, _zn2_ram_configs
+-    andi  $t1, 3
+-    sll   $t1, 1
++    andi  $t1, $t1, 3
++    sll   $t1, $t1, 1
+     addu  $t0, $t1
+ 
+     lhu   $t0, 0($t0)
+@@ -212,8 +212,8 @@ _boot:
+ data_copy:
+     lw    $t3, 0($t2)
+     sw    $t3, 0($t0)
+-    addiu $t0, 4
+-    addiu $t2, 4
++    addiu $t0, $t0, 4
++    addiu $t2, $t2, 4
+     bne   $t0, $t1, data_copy
+ 
+ data_copy_skip:
+@@ -224,7 +224,7 @@ data_copy_skip:
+ 
+ bss_init:
+     sw    $0, 0($t0)
+-    addiu $t0, 4
++    addiu $t0, $t0, 4
+     bne   $t0, $t1, bss_init
+ 
+ bss_init_skip:
+@@ -235,7 +235,7 @@ bss_init_skip:
+     /* set __globals60.ramsize */
+     lbu   $t1, ZN_BOARD_CONFIG
+     la    $t0, _zn2_ram_sizes
+-    andi  $t1, 3
++    andi  $t1, $t1, 3
+     addu  $t0, $t1
+ 
+     lbu   $t0, 0($t0)
+diff --git a/openbios/h2700/hook.s b/openbios/h2700/hook.s
+index 3c0ec1d..46585c4 100644
+--- a/openbios/h2700/hook.s
++++ b/openbios/h2700/hook.s
+@@ -37,7 +37,6 @@ _h2700_hook:
+     lui   $t0, %hi(DTLH_DIPSW)
+     lbu   $t0, %lo(DTLH_DIPSW)($t0)
+     li    $ra, 0xbfc07180
+-    addiu $t0, -7
+-
++    addiu $t0, $t0, -7
+     beqz  $t0, _reset
+     jr    $ra
+diff --git a/openbios/kernel/flushcache.s b/openbios/kernel/flushcache.s
+index 603ae5e..b184501 100644
+--- a/openbios/kernel/flushcache.s
++++ b/openbios/kernel/flushcache.s
+@@ -90,12 +90,10 @@ flushCache:
+     sw    $0, 0x60($t3)
+     sw    $0, 0x70($t3)
+     bne   $t3, $t4, 1b
+-    addiu $t3, 0x80
+-
+-    /* Un-isolate the cache. */
++    addiu $t3, $t3, 0x80/* Un-isolate the cache. */
+     mtc0  $0, $12
+     /* Restore BIU_CONFIG to normal (0x0001e988): clears TAG, sets DS. */
+-    addiu $t2, 0x7c
++    addiu $t2, $t2, 0x7c
+     sw    $t2, %lo(BIU_CONFIG)($t5)
+     /* Restore COP0 Status and return. */
+     mtc0  $t0, $12
+@@ -137,7 +135,10 @@ flushCacheOriginal:
+     /* Pass 1: Clear tags.
+        BIU_CONFIG = 0x804 = TAG | IS1. */
+     li    $t0, 0x804
+-    sw    $t0, BIU_CONFIG
++    .set noat
++    lui   $at, %hi(BIU_CONFIG)
++    sw    $t0, %lo(BIU_CONFIG)($at)
++    .set at
+ 
+     move  $t0, $0
+     li    $t2, 0x1000
+@@ -151,7 +152,7 @@ cache_init_1:
+     sw    $0, 0x50($t0)
+     sw    $0, 0x60($t0)
+     sw    $0, 0x70($t0)
+-    addi  $t0, 0x80
++    addi  $t0, $t0, 0x80
+     bne   $t0, $t2, cache_init_1
+ 
+     mtc0  $0, $12
+@@ -162,7 +163,10 @@ cache_init_1:
+        IS1 set, stores go to i-cache code word SRAM. This pass zeros
+        all 1024 instruction words at 4-byte stride. */
+     li    $t0, 0x800
+-    sw    $t0, BIU_CONFIG
++    .set noat
++    lui   $at, %hi(BIU_CONFIG)
++    sw    $t0, %lo(BIU_CONFIG)($at)
++    .set at
+ 
+     mtc0  $t1, $12
+     nop
+@@ -204,7 +208,7 @@ cache_init_2:
+     sw    $0, 0x74($t0)
+     sw    $0, 0x78($t0)
+     sw    $0, 0x7c($t0)
+-    addi  $t0, 0x80
++    addi  $t0, $t0, 0x80
+     bne   $t0, $t2, cache_init_2
+ 
+     mtc0  $0, $12
+@@ -226,7 +230,10 @@ cache_init_2:
+     /* Restore BIU_CONFIG to normal operation:
+        0x1e988 = RAM | DS | IBLKSZ_4 | IS1 | RDPRI | NOPAD | BGNT | LDSCH */
+     li    $t0, 0x1e988
+-    sw    $t0, BIU_CONFIG
++    .set noat
++    lui   $at, %hi(BIU_CONFIG)
++    sw    $t0, %lo(BIU_CONFIG)($at)
++    .set at
+ 
+     mtc0  $t3, $12
+     nop
+diff --git a/openbios/kernel/psxexec.s b/openbios/kernel/psxexec.s
+index e4f6be5..4bec6ac 100644
+--- a/openbios/kernel/psxexec.s
++++ b/openbios/kernel/psxexec.s
+@@ -53,11 +53,10 @@ exec:
+     lw    $t1, 0x18($a0) /* t1 = bss_start */
+ 
+ clearBSS:
+-    addi  $t0, -4
++    addi  $t0, $t0, -4
+     sw    $0, 0($t1)
+     bgtz  $t0, clearBSS
+-    addi  $t1, 4
+-
++    addi  $t1, $t1, 4
+ skipBSS:
+     beqz  $t3, noStack
+     lw    $t2, 0x00($a0) /* t2 = pc */
+diff --git a/openbios/kernel/vectors.s b/openbios/kernel/vectors.s
+index 7036758..2acc718 100644
+--- a/openbios/kernel/vectors.s
++++ b/openbios/kernel/vectors.s
+@@ -56,12 +56,12 @@ exceptionHandler:
+     nop
+     nop
+     nop
+-    li    $k0, %lo(__globals)
++    addiu    $k0, $zero, %lo(__globals)
+     lw    $k0, 8($k0) /* ->processes[0] */
+     nop
+     lw    $k0, 0($k0) /* thread */
+     nop
+-    addi  $k0, 8 /* &->Registers */
++    addi  $k0, $k0, 8/* &->Registers */
+     /* From here on, $k0 is the pointer to the registers structure. */
+     sw    $at, 0x04($k0)
+     sw    $v0, 0x08($k0)
+@@ -69,17 +69,17 @@ exceptionHandler:
+     sw    $ra, 0x7c($k0)
+     jal   getCop0CauseAndEPC /* v0 = Cause, v1 = EPC */
+     nop
+-    andi  $v0, 0x3c /* tests for excode 00 and 08, interrupt and syscall */
++    andi  $v0, $v0, 0x3c/* tests for excode 00 and 08, interrupt and syscall */
+     bnez  $v0, noCOP2adjustmentNeeded
+     nop
+     lw    $v0, 0($v1) /* reads the opcode that caused the exception */
+     nop
+-    srl   $v0, 24   /* were we in a cop2 operation ? */
+-    andi  $v0, 0xfe /* really weird way to compute this by the way */
++    srl   $v0, $v0, 24/* were we in a cop2 operation ? */
++    andi  $v0, $v0, 0xfe/* really weird way to compute this by the way */
+     li    $at, 0x4a
+     bne   $v0, $at, noCOP2adjustmentNeeded
+     nop
+-    addi  $v1, 4    /* yup, we need to adjust our return PC
++    addi  $v1, $v1, 4/* yup, we need to adjust our return PC
+                        if we were in a cop2 operation, because
+                        the silicon is bad. */
+ noCOP2adjustmentNeeded:
+@@ -161,12 +161,12 @@ exceptionHandlerPatchSlot4:
+     sw    $a0, 0x88($k0)
+ 
+     lui   $sp, %hi(g_exceptionStackPtr)
+-    li    $s3, %lo(__globals)
++    addiu    $s3, $zero, %lo(__globals)
+     lw    $sp, %lo(g_exceptionStackPtr)($sp)
+     lw    $s3, 0($s3)
+ 
+     lui   $gp, 0 /* None of the code actually uses $gp, */
+-    addiu $gp, 0 /* and I am not in the mood to set an area for it. */
++    addiu $gp, $gp, 0/* and I am not in the mood to set an area for it. */
+ 
+     /* Even $fp is not used, but whatever. */
+     move  $fp, $sp
+@@ -202,19 +202,19 @@ next_handler:
+     nop
+ 
+ next_priority:
+-    addi  $s3, 8
++    addi  $s3, $s3, 8
+     bne   $s4, $s3, priority_loop
+     nop
+ 
+     /* nobody took the call ? then longjmp into the unhandled exception buffer. */
+-    li    $k0, %lo(__globals) /* no idea why k0 is used again here... */
++    addiu    $k0, $zero, %lo(__globals) /* no idea why k0 is used again here... */
+     lw    $k0, 8($k0) /* ->processes[0] */
+     lui   $a0, %hi(g_exceptionJmpBufPtr)
+     lw    $k0, 0($k0) /* thread */
+-    addiu $a0, %lo(g_exceptionJmpBufPtr)
++    addiu $a0, $a0, %lo(g_exceptionJmpBufPtr)
+     lw    $a0, 0($a0) /* such bad code... why... */
+     li    $a1, 1 /* whyyyyy */
+-    addi  $k0, 8 /* whyyyyy */
++    addi  $k0, $k0, 8/* whyyyyy */
+ 
+     /* And process the longjmp now */
+     lw    $ra, 0x00($a0)
+@@ -240,13 +240,13 @@ next_priority:
+     .global returnFromException
+     .type returnFromException, @function
+ returnFromException:
+-    li    $k1, %lo(__globals)
++    addiu    $k1, $zero, %lo(__globals)
+     lw    $k1, 8($k1) /* ->TCBArrayPtr */
+     nop
+     lw    $k1, 0($k1) /* [0] */
+     nop
+     lw    $v0, 0x90($k1) /* lo */
+-    addiu $k1, 8
++    addiu $k1, $k1, 8
+     mtlo  $v0
+     lw    $v1, 0x84($k1) /* hi */
+     lw    $k0, 0x80($k1) /* return PC */
+@@ -290,7 +290,7 @@ returnFromException:
+        but horrible piece of inline assembly that has no regard for MIPS ABI. */
+     lw    $k1, 0x6c($k1)
+     jr    $k0
+-    rfe
++    .word 0x42000010 /* rfe */
+ 
+     .section .text, "ax", @progbits
+     .align 2
+@@ -371,7 +371,7 @@ exceptionVector:
+     .type A0Vector, @function
+ 
+ A0Vector:
+-    li    $t0, %lo(A0Handler)
++    addiu    $t0, $zero, %lo(A0Handler)
+     jr    $t0
+     nop
+     nop
+@@ -382,7 +382,7 @@ A0Vector:
+     .type B0Vector, @function
+ 
+ B0Vector:
+-    li    $t0, %lo(B0Handler)
++    addiu    $t0, $zero, %lo(B0Handler)
+     jr    $t0
+     nop
+     nop
+@@ -393,7 +393,7 @@ B0Vector:
+     .type C0Vector, @function
+ 
+ C0Vector:
+-    li    $t0, %lo(C0Handler)
++    addiu    $t0, $zero, %lo(C0Handler)
+     jr    $t0
+     nop
+     nop
+@@ -444,7 +444,7 @@ C0Handler:
+     .type OBHandler, @function
+ 
+ OBHandler:
+-    li    $t0, %lo(OBtable)
++    addiu    $t0, $zero, %lo(OBtable)
+     sll   $t2, $t1, 2
+     add   $t2, $t0
+     lw    $t2, 0($t2)
+diff --git a/openbios/main/main.c b/openbios/main/main.c
+index 4630d01..37e959d 100644
+--- a/openbios/main/main.c
++++ b/openbios/main/main.c
+@@ -352,14 +352,22 @@ void gameMainThunk(struct psxExeHeader *binaryInfo, int argc, char **argv) {
+     // The retail shell leaves its logo's GTE projection in place: screen
+     // offset 320.0 x 240.0, H = 1024, ZSF3 = 0x155, ZSF4 = 0x100. Hand
+     // the game the same control registers.
+-    __asm__ volatile(
+-        "ctc2 %0, $24\n"
+-        "ctc2 %1, $25\n"
+-        "ctc2 %2, $26\n"
+-        "ctc2 %3, $29\n"
+-        "ctc2 %4, $30\n"
+-        :
+-        : "r"(0x01400000), "r"(0x00f00000), "r"(0x400), "r"(0x155), "r"(0x100));
++    {
++        register uint32_t g8 __asm__("$8") = 0x01400000;
++        register uint32_t g9 __asm__("$9") = 0x00f00000;
++        register uint32_t g10 __asm__("$10") = 0x400;
++        register uint32_t g11 __asm__("$11") = 0x155;
++        register uint32_t g12 __asm__("$12") = 0x100;
++        /* ctc2 encoded by hand: LLVM MIPS-I has no COP2 moves. */
++        __asm__ volatile(
++            ".word 0x48c8c000\n" /* ctc2 $8, $24 */
++            ".word 0x48c9c800\n" /* ctc2 $9, $25 */
++            ".word 0x48cad000\n" /* ctc2 $10, $26 */
++            ".word 0x48cbe800\n" /* ctc2 $11, $29 */
++            ".word 0x48ccf000\n" /* ctc2 $12, $30 */
++            :
++            : "r"(g8), "r"(g9), "r"(g10), "r"(g11), "r"(g12));
++    }
+     exec(binaryInfo, argc, argv);
+ }
+ 
+diff --git a/openbios/psx-bios-as-cart.ld b/openbios/psx-bios-as-cart.ld
+index fe7eb51..d8face2 100644
+--- a/openbios/psx-bios-as-cart.ld
++++ b/openbios/psx-bios-as-cart.ld
+@@ -91,7 +91,7 @@ SECTIONS {
+         __globals = .;
+         . = ALIGN(0x200);
+         __ramA0table = .;
+-        . = ALIGN(0x500);
++        . = 0x500; /* GNU ld ALIGN(0x500) from 0x200 */
+     } > kseg0i
+ 
+     __text_start = .;
+@@ -173,7 +173,7 @@ SECTIONS {
+ 
+     .rom_data_start : {
+         . = ALIGN(4);
+-        __rom_data_start = .;
++        /* __rom_data_start is set from LOADADDR(.data) below (lld aligns the LMA). */
+     } > rom
+ 
+     .data : {
+@@ -192,6 +192,7 @@ SECTIONS {
+         . = ALIGN(32);
+         __data_end = .;
+     } > kseg0 AT > rom
++    __rom_data_start = LOADADDR(.data);
+ 
+     .sbss (NOLOAD) : {
+         . = ALIGN(32);
+diff --git a/openbios/psx-bios.ld b/openbios/psx-bios.ld
+index fdcd585..f872e36 100644
+--- a/openbios/psx-bios.ld
++++ b/openbios/psx-bios.ld
+@@ -82,7 +82,7 @@ SECTIONS {
+         __globals = .;
+         . = ALIGN(0x200);
+         __ramA0table = .;
+-        . = ALIGN(0x500);
++        . = 0x500; /* GNU ld ALIGN(0x500) from 0x200 */
+     } > kseg0i
+ 
+     __text_start = .;
+@@ -146,7 +146,7 @@ SECTIONS {
+ 
+     .rom_data_start : {
+         . = ALIGN(4);
+-        __rom_data_start = .;
++        /* __rom_data_start is set from LOADADDR(.data) below (lld aligns the LMA). */
+     } > rom
+ 
+     .data : {
+@@ -165,6 +165,7 @@ SECTIONS {
+         . = ALIGN(32);
+         __data_end = .;
+     } > kseg0 AT > rom
++    __rom_data_start = LOADADDR(.data);
+ 
+     .sbss (NOLOAD) : {
+         . = ALIGN(32);
+diff --git a/openbios/sio0/busyloop.s b/openbios/sio0/busyloop.s
+index c3865b1..d566cd4 100644
+--- a/openbios/sio0/busyloop.s
++++ b/openbios/sio0/busyloop.s
+@@ -46,7 +46,7 @@ busyloop:
+     lw    $v0, 0($sp)
+     lw    $v1, 0($sp)
+     nop
+-    addiu $v1, -1
++    addiu $v1, $v1, -1
+     beqz  $v0, earlyExit
+     sw    $v1, 0($sp)
+ 
+@@ -54,7 +54,7 @@ busyloopLoop:
+     lw    $v0, 0($sp)
+     lw    $v1, 0($sp)
+     nop
+-    addiu $v1, -1
++    addiu $v1, $v1, -1
+     bnez  $v0, busyloopLoop
+     sw    $v1, 0($sp)
+ 
+diff --git a/openbios/sio0/cardfasttrack.s b/openbios/sio0/cardfasttrack.s
+index df77a78..ec2656d 100644
+--- a/openbios/sio0/cardfasttrack.s
++++ b/openbios/sio0/cardfasttrack.s
+@@ -73,12 +73,12 @@ exceptionHandlerCardFastTrack:
+     nop
+     lw    $v0, 0x1070($v1)
+     nop
+-    andi  $v0, 0x80
++    andi  $v0, $v0, 0x80
+     beqz  $v0, mcFastTrackExit
+     nop
+     lw    $v0, 0x1074($v1)
+     nop
+-    andi  $v0, 0x80
++    andi  $v0, $v0, 0x80
+     beqz  $v0, mcFastTrackExit
+     nop
+ /* from here, we can also use $k0, and write different code,
+@@ -96,13 +96,13 @@ mcFastTrackWrite:
+     lw    $k0, %lo(g_mcFastTrackBuffer)($k0)
+     move  $at, $k0 /* trolololo */
+     lbu   $v0, 0($k0)
+-    addiu $k0, 1
++    addiu $k0, $k0, 1
+     sw    $k0, %lo(g_mcFastTrackBuffer)($at)
+     lbu   $0, 0x1040($v1)
+     sb    $v0, 0x1040($v1)
+     lhu   $k0, 0x104a($v1)
+     lui   $at, %hi(g_mcFastTrackChecksumPtr)
+-    ori   $k0, 0x0010
++    ori   $k0, $k0, 0x0010
+     sh    $k0, 0x104a($v1)
+     lw    $k0, %lo(g_mcFastTrackChecksumPtr)($at)
+     nop
+@@ -115,9 +115,9 @@ mcFastTrackWrite:
+     lui   $at, %hi(g_mcFastTrackCounter)
+     lw    $v0, %lo(g_mcFastTrackCounter)($at)
+     nop
+-    addiu $v0, 1
++    addiu $v0, $v0, 1
+     sw    $v0, %lo(g_mcFastTrackCounter)($at)
+-    sltiu $v0, 0x80
++    sltiu $v0, $v0, 0x80
+     bnez  $v0, mcFastTrackRFE
+     lui   $v0, %hi(g_mcFastTrackActive)
+     b     mcFastTrackRFE
+@@ -128,12 +128,12 @@ mcFastTrackRead:
+     lw    $k0, %lo(g_mcFastTrackBuffer)($k0)
+     move  $at, $k0 /* gotta break those bad emulators */
+     sb    $v0, 0($k0)
+-    addiu $k0, 1
++    addiu $k0, $k0, 1
+     sw    $k0, %lo(g_mcFastTrackBuffer)($at)
+     sb    $0, 0x1040($v1)
+     lhu   $k0, 0x104a($v1)
+     lui   $at, %hi(g_mcFastTrackChecksumPtr)
+-    ori   $k0, 0x0010
++    ori   $k0, $k0, 0x0010
+     sh    $k0, 0x104a($v1)
+     lw    $k0, %lo(g_mcFastTrackChecksumPtr)($at)
+     nop
+@@ -146,9 +146,9 @@ mcFastTrackRead:
+     lui   $at, %hi(g_mcFastTrackCounter)
+     lw    $v0, %lo(g_mcFastTrackCounter)($at)
+     nop
+-    addiu $v0, 1
++    addiu $v0, $v0, 1
+     sw    $v0, %lo(g_mcFastTrackCounter)($at)
+-    sltiu $v0, 0x7f
++    sltiu $v0, $v0, 0x7f
+     bnez  $v0, mcFastTrackRFE
+     lui   $v0, %hi(g_mcFastTrackActive)
+     b     mcFastTrackRFE
+@@ -159,7 +159,7 @@ mcFastTrackExit:
+     nop
+ 
+ mcFastTrackRFE:
+-    li    $k0, %lo(__globals)
++    addiu    $k0, $zero, %lo(__globals)
+     lw    $k0, 8($k0)
+     nop
+     lw    $k0, 0($k0)
+@@ -171,7 +171,7 @@ mcFastTrackRFE:
+     lw    $k0, 0x88($k0)
+     nop
+     jr    $k0
+-    rfe
++    .word 0x42000010 /* rfe */
+ 
+     .section .text, "ax", @progbits
+     .align 2
+diff --git a/ps-exe.ld b/ps-exe.ld
+index d12d6f1..33c6f92 100644
+--- a/ps-exe.ld
++++ b/ps-exe.ld
+@@ -24,7 +24,7 @@ SOFTWARE.
+ 
+ */
+ 
+-OUTPUT_FORMAT("binary")
++/* OUTPUT_FORMAT("binary") -- lld: link to ELF, common.mk objcopies to binary */
+ 
+ EXTERN(_start)
+ ENTRY(_start)

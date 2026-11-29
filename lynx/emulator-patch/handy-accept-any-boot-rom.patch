@@ -1,0 +1,22 @@
+diff --git a/lynx/rom.cpp b/lynx/rom.cpp
+index 84cf4bf..994c404 100644
+--- a/lynx/rom.cpp
++++ b/lynx/rom.cpp
+@@ -108,12 +108,11 @@ CRom::CRom(const char *romfile, bool useEmu)
+        * fake version (from handy distribution) of the bootrom */
+       crc = crc32(crc, mRomData, ROM_SIZE);
+ 
+-      if (crc != ROM_CRC32)
+-      {
+-         handy_log(RETRO_LOG_ERROR,
+-               "Invalid BIOS detected - CRC: 0x%08x (expected 0x%08x)\n", crc, ROM_CRC32);
+-         mValid = FALSE;
+-      }
++      /* Orion: any 512-byte boot ROM is accepted (replacement boot ROMs such
++       * as the Orion one have a different CRC); just report which it is. */
++      if (mValid && crc != ROM_CRC32)
++         handy_log(RETRO_LOG_INFO,
++               "Non-original boot ROM - CRC: 0x%08x (original 0x%08x)\n", crc, ROM_CRC32);
+ 
+       /* If we failed to load the correct bios,
+        * reset the rom data to the default */

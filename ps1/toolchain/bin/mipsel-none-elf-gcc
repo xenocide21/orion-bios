@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""mipsel-none-elf-gcc stand-in built on clang + ld.lld, for OpenBIOS/nugget makefiles.
+
+Compile: C -> clang -S (delay filler off, no divide traps) -> mips1fix -> clang -c.
+         .s -> mips1fix (GNU-as style MIPS I hazard NOPs) -> clang -c.
+Link:    ld.lld directly (clang's bare-metal MIPS driver would call back into "gcc").
+"""
+import os, subprocess, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIX = os.path.join(os.path.dirname(HERE), 'mips1fix.py')
+CLANGFIX_H = os.path.join(os.path.dirname(HERE), 'include', 'clangfix.h')
+CXX = os.path.basename(sys.argv[0]).endswith('g++')
+DROP = {'-mno-llsc', '-mno-shared', '-mno-gpopt', '-ffat-lto-objects', '-Wno-attributes',
+        '-fno-fuse-ops-with-volatile-access', '-mfp32'}
+BASE = ['--target=mipsel-none-elf', '-march=mips1', '-mabi=32', '-EL', '-msoft-float', '-mno-abicalls',
+        '-fno-pic', '-G0', '-mno-check-zero-division', '-fintegrated-as',
+        '-Wno-unused-command-line-argument', '-Wno-ignored-attributes', '-Wno-unknown-attributes',
+        '-Wno-gnu-designator', '-Wno-incompatible-library-redeclaration', '-Wno-builtin-requires-header',
+        '-Wno-unknown-warning-option']
+CODEGEN = ['-mllvm', '-disable-mips-delay-filler']
+
+args = sys.argv[1:]
+if '-Q' in args:
+    sys.exit(1)
+
+def run(cmd):
+    r = subprocess.call(cmd)
+    if r: sys.exit(r)
+
+def link(argv):
+    out = []
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ('-o', '-T'):
+            out += [a, argv[i + 1]]; i += 2; continue
+        if a.startswith('-T'): out.append(a)
+        elif a.startswith('-Wl,--oformat='): pass
+        elif a.startswith('-Wl,'): out += a[4:].split(',')
+        elif a.endswith('.o') or a.endswith('.a'): out.append(a)
+        elif a == '-static': out.append(a)
+        i += 1
+    if not any(x.endswith('.o') or x.endswith('.a') for x in out):
+        sys.exit(1)
+    os.execvp('ld.lld', ['ld.lld', '-m', 'elf32ltsmip', '--build-id=sha1'] + out)
+
+compile_mode = any(a in ('-c', '-S', '-E', '-M', '-MM') for a in args)
+if not compile_mode:
+    link(args)
+
+clean = [a for a in args if a not in DROP and not a.startswith('-Wl,--oformat=')]
+srcs = [a for a in clean if not a.startswith('-') and os.path.splitext(a)[1] in ('.c', '.cc', '.cpp', '.s', '.S')]
+clang = 'clang++' if CXX else 'clang'
+
+if '-c' not in clean or len(srcs) != 1:
+    # dependency generation, preprocessing, etc.
+    extra = ['-include', CLANGFIX_H] if srcs and os.path.splitext(srcs[0])[1] in ('.c', '.cc', '.cpp') else []
+    os.execvp(clang, [clang] + BASE + extra + clean)
+
+src = srcs[0]
+ext = os.path.splitext(src)[1]
+out = clean[clean.index('-o') + 1] if '-o' in clean else os.path.splitext(os.path.basename(src))[0] + '.o'
+rest = [a for a in clean if a != src]
+tmp = tempfile.mkdtemp(prefix='mips1')
+raw, fixed = os.path.join(tmp, 'raw.s'), os.path.join(tmp, 'fixed.s')
+
+# strip -o X and -c from the remaining flags
+flags = []
+skip = False
+for a in rest:
+    if skip: skip = False; continue
+    if a == '-o': skip = True; continue
+    if a == '-c': continue
+    flags.append(a)
+
+if ext in ('.c', '.cc', '.cpp'):
+    run([clang] + BASE + CODEGEN + ['-include', CLANGFIX_H] + flags + ['-S', '-o', raw, src])
+else:
+    pre = raw
+    if ext == '.S':
+        run([clang] + BASE + flags + ['-E', '-P', '-x', 'assembler-with-cpp', '-o', raw, src])
+    else:
+        pre = src
+    raw = pre
+run([sys.executable, FIX, raw, fixed])
+asm_flags = [a for a in flags if a.startswith(('-I', '-D', '-march', '-mabi', '-g'))]
+inc = ['-I', os.path.dirname(os.path.abspath(src))]
+run(['clang'] + BASE + asm_flags + inc + ['-x', 'assembler', '-c', '-o', out, fixed])
+for f in os.listdir(tmp):
+    os.unlink(os.path.join(tmp, f))
+os.rmdir(tmp)

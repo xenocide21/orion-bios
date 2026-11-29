@@ -1,0 +1,12 @@
+*.o
+*.sym
+*.elf
+__pycache__/
+gameboy/test/gbharness
+gameboy/test/*.gb
+gameboy/test/*.rgba
+gameboy/test/*.wav
+gba/test/*.gba
+lynx/test/expect
+lynx/test/*.lnx
+lynx/test/*.expect
