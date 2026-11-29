@@ -33,6 +33,37 @@ void sound_start(void)
 	SifLoadFileExit();
 }
 
+/* Starts sound_start in a thread of its own, so the boot screen runs even
+ * while the IOP is still busy (or never answers). The sound thread gets the
+ * higher priority: it sleeps on the SIF RPC replies, and the screen loop,
+ * which polls the GS without sleeping, runs whenever it is waiting. */
+extern void *_gp;
+static u8 snd_stack[0x4000] __attribute__((aligned(16)));
+
+static void sound_thread(void *arg)
+{
+	(void)arg;
+	sound_start();
+	ExitDeleteThread();
+}
+
+void sound_start_async(void)
+{
+	ee_thread_t t;
+	int id;
+	ChangeThreadPriority(GetThreadId(), 2);
+	t.func = (void *)sound_thread;
+	t.stack = snd_stack;
+	t.stack_size = sizeof(snd_stack);
+	t.gp_reg = &_gp;
+	t.initial_priority = 1;
+	t.attr = 0;
+	t.option = 0;
+	id = CreateThread(&t);
+	if (id < 0 || StartThread(id, 0) < 0)
+		sound_start();               /* no thread: do it here */
+}
+
 /* Returns 1 and the boot path for a PS2 disc, 0 when there is none (yet),
  * -1 for a disc this BIOS can't start (a PlayStation 1 disc). */
 int disc_find_boot(char *path, int size)

@@ -2,11 +2,13 @@
  * Copyright (c) 2026 Frank Gallucci / orion.frjoga.com - MIT License
  *
  * Uploads the boot sound (SPU2 ADPCM, gen_sound.py) to sound RAM and starts
- * it on two voices of core 1, one per side. Needs LIBSD. The sound plays
- * on by itself, so the module unloads as soon as it has started it. */
+ * it on two voices of core 1, one per side. Needs LIBSD. The work runs in
+ * a thread of its own and _start returns at once, so the EE's module load
+ * (and the boot screen waiting on it) never depends on the SPU2. */
 #include <irx.h>
 #include <loadcore.h>
 #include <libsd.h>
+#include <thbase.h>
 
 IRX_ID("OrionSound", 1, 1);
 
@@ -17,12 +19,11 @@ extern const unsigned char snd_data[];
 #define SD_CORE_0 0
 #define SD_CORE_1 1
 
-int _start(int argc, char *argv[])
+static void snd_thread(void *arg)
 {
 	u32 right = (SPU_ADDR + snd_half + 63) & ~63u;
 	int v;
-	(void)argc;
-	(void)argv;
+	(void)arg;
 
 	sceSdInit(0);
 	sceSdSetParam(SD_CORE_0 | SD_PARAM_MVOLL, 0);
@@ -45,5 +46,21 @@ int _start(int argc, char *argv[])
 		sceSdSetAddr(SD_CORE_1 | (v << 1) | SD_VADDR_SSA, v ? right : SPU_ADDR);
 	}
 	sceSdSetSwitch(SD_CORE_1 | SD_SWITCH_KON, 3);
-	return MODULE_NO_RESIDENT_END;
+}
+
+int _start(int argc, char *argv[])
+{
+	iop_thread_t t;
+	int id;
+	(void)argc;
+	(void)argv;
+	t.attr = TH_C;
+	t.option = 0;
+	t.thread = snd_thread;
+	t.stacksize = 0x800;
+	t.priority = 100;                /* below the SIF RPC servers */
+	id = CreateThread(&t);
+	if (id <= 0 || StartThread(id, 0) < 0)
+		return MODULE_NO_RESIDENT_END;
+	return MODULE_RESIDENT_END;      /* the thread's code must stay loaded */
 }

@@ -335,7 +335,7 @@ static void draw_frame(int f, u32 fbp)
 }
 
 int disc_find_boot(char *path, int size);
-void sound_start(void);
+void sound_start_async(void);
 
 int main(int argc, char **argv)
 {
@@ -355,10 +355,7 @@ int main(int argc, char **argv)
 	upload(TBP_TITLE, 6, TW, TH, tex_title);
 	upload(TBP_URL, 5, UW, UH, tex_url);
 	(void)rnd;
-	draw_frame(0, FBP1);                               /* the empty sky while the sound loads */
-	wait_vsync();
-	GSPRIV(0x70) = (u64)FBP1 | (10ull << 9);
-	sound_start();
+	sound_start_async();
 
 	for (f = 0;; f++) {
 		u32 back = (f & 1) ? FBP0 : FBP1;

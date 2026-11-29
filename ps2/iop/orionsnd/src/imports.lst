@@ -6,3 +6,8 @@ I_sceSdSetAddr
 I_sceSdVoiceTrans
 I_sceSdVoiceTransStatus
 libsd_IMPORTS_end
+
+thbase_IMPORTS_start
+I_CreateThread
+I_StartThread
+thbase_IMPORTS_end
