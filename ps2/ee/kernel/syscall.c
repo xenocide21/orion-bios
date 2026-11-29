@@ -38,6 +38,13 @@ ctx_t *exception_c(ctx_t *c, u32 cause)
 			kprintf("# unknown syscall %d at %x\n", n, c->epc - 4);
 			fn = (rawsys_t)sys_unhandled;
 		}
+		/* Syscall 8, once a kernel patch has installed it, is the
+		 * patch's ResumeIntrDispatch: the end of a user-mode callback
+		 * started from a patched interrupt handler. It never returns
+		 * here: it jumps back into that handler, which is still inside
+		 * the interrupt this kernel is handling. Drop this level now. */
+		if (idx == 8 && fn != (rawsys_t)sys_unhandled)
+			kdepth--;
 		r = fn(ARG(c, 0), ARG(c, 1), ARG(c, 2), ARG(c, 3),
 		       ARGT(c, 0), ARGT(c, 1), ARGT(c, 2), ARGT(c, 3));
 		SETRET(c, r);
@@ -89,9 +96,27 @@ static s32 sys_FlushCache(int mode)
 
 static s32 sys_GetMemorySize(void) { return 0x02000000; }
 static s32 sys_MachineType(void) { return 0; }
-static s32 sys_SetSyscall(int n, void *f) { sys_set(n, f); return 0; }
+/* Kernel patches (the alarm patch libraries install) address the original
+ * kernel's tables by index: 0x00-0xFF are syscalls, 0x120-0x12F the
+ * kernel-level INTC handler slots ("0x12C: INTC 12, TIM3"). Anything else
+ * points at the original kernel's internals, which this one doesn't have. */
+static s32 sys_SetSyscall(int n, void *f)
+{
+	if (n >= 0 && n < 0x100)
+		sys_set(n, f);
+	else if (n >= 0x120 && n < 0x130)
+		intc_set_khandler(n - 0x120, f), kprintf("# kernel patch: INTC %d handler %x\n", n - 0x120, (u32)f);
+	else
+		kprintf("# SetSyscall(%x) ignored\n", n);
+	return 0;
+}
 static s32 sys_Copy(void *d, const void *s, int n) { kmemcpy(d, s, n); return 0; }
-static s32 sys_GetEntryAddress(int n) { return syscall_table[n & 0xFF]; }
+static s32 sys_GetEntryAddress(int n)
+{
+	if (n >= 0x120 && n < 0x130)
+		return (s32)intc_get_khandler(n - 0x120);
+	return syscall_table[n & 0xFF];
+}
 static s32 sys_KSeg0(int mode) { (void)mode; return 0; }
 static s32 sys_EnableCache(int c) { (void)c; return 0; }
 static s32 sys_DisableCache(int c) { (void)c; return 0; }
@@ -309,4 +334,10 @@ void syscalls_init(void)
 	sys_set(0x82, sys_InitTLB);
 	sys_set(0x85, sys_SetMemoryMode);
 	sys_set(0x86, sys_GetMemoryMode);
+	/* where the alarm patch puts its SetAlarm/ReleaseAlarm: work even
+	 * when a program skips the patch */
+	sys_set(0xFC, sys_SetAlarm);
+	sys_set(0xFD, sys_SetAlarm);
+	sys_set(0xFE, sys_ReleaseAlarm);
+	sys_set(0xFF, sys_ReleaseAlarm);
 }

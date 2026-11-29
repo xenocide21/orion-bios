@@ -210,6 +210,26 @@ index 4a2c22d..a36aceb 100644
  	{
  		b[i] = c;
  	}
+diff --git a/iop/system/loadfile/src/eeelfloader.c b/iop/system/loadfile/src/eeelfloader.c
+index d14389f..8f5576a 100644
+--- a/iop/system/loadfile/src/eeelfloader.c
++++ b/iop/system/loadfile/src/eeelfloader.c
+@@ -378,6 +378,15 @@ static int elf_load_proc(
+ 			while ( sceSifDmaStat(rbc->dma_handle) >= 0 )
+ 				;
+ 			sh_offset_total = phdr2->p_offset + total_offset;
++			// Orion fix: this ring slot may not hold the data (a segment that
++			// starts inside a chunk read into the other slot): read it again.
++			if ( (sh_offset_total < (u32)rbc->buffer_offset
++				|| sh_offset_total >= (u32)rbc->buffer_offset + (u32)rbc->buffer_length)
++				&& sh_offset_total < (u32)(allocate_info->read_buffer_offset) )
++			{
++				lseek(flhs->fd, sh_offset_total, 0);
++				allocate_info->read_buffer_offset = sh_offset_total;
++			}
+ 			while ( sh_offset_total >= (u32)(allocate_info->read_buffer_offset) )
+ 			{
+ 				if ( read_callback(flhs->fd, allocate_info, read_callback_userdata) != 0 )
 diff --git a/iop/system/modload/src/modload.c b/iop/system/modload/src/modload.c
 index 2459ac3..50b83fd 100644
 --- a/iop/system/modload/src/modload.c

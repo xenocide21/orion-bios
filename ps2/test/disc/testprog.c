@@ -11,11 +11,75 @@ int printf(const char *fmt, ...);
 typedef unsigned long long u64x;
 static u64x pkt[32] __attribute__((aligned(64)));
 
+/* 512 KB of known data in the second program segment: checks that the
+ * loader copied it from the right place in the file. */
+extern const unsigned int pattern[], pattern_end[];
+__asm__(".section .rodata\n.balign 16\n.globl pattern\npattern:\n.incbin \"pattern.bin\"\n.globl pattern_end\npattern_end:\n.previous\n");
+
+/* The kernel patch protocol, as program libraries apply it at start-up
+ * (here with ps2sdk's alarm patch, AFL 2.0, built from its source): the
+ * patch code goes to 0x80076000 and a user-mode dispatcher to 0x82000, then
+ * SetSyscall installs its SetAlarm (0xFC...) and its TIM3 handler (0x12C). */
+__asm__(".section .rodata\n.balign 16\n.globl srcfile\nsrcfile:\n.incbin \"srcfile.bin\"\n.globl srcfile_end\nsrcfile_end:\n"
+        ".balign 16\n.globl eenull\neenull:\n.incbin \"eenull.bin\"\n.globl eenull_end\neenull_end:\n.previous\n");
+extern const unsigned char srcfile[], srcfile_end[], eenull[], eenull_end[];
+static int raw_sc(int n, unsigned int a0, unsigned int a1, unsigned int a2)
+{
+	register int v1 __asm__("$3") = n;
+	register unsigned int r4 __asm__("$4") = a0, r5 __asm__("$5") = a1, r6 __asm__("$6") = a2;
+	register int v0 __asm__("$2");
+	__asm__ volatile("syscall\n nop" : "=r"(v0) : "r"(v1), "r"(r4), "r"(r5), "r"(r6) : "memory");
+	return v0;
+}
+static void kcopy(void *d, const void *s, int n)
+{
+	unsigned char *dd = d;
+	const unsigned char *ss = s;
+	while (n--)
+		*dd++ = *ss++;
+}
+static volatile int alarm_hits;
+static void alarm_cb(int id, unsigned short time, void *arg)
+{
+	(void)id; (void)time; (void)arg;
+	alarm_hits++;
+}
+static void test_alarm_patch(void)
+{
+	static const int sc[] = {0xFC, 0xFD, 0xFE, 0xFF, 0x12C, 0x08};
+	int i, t;
+	raw_sc(0x74, 0x5A, (unsigned int)kcopy, 0);
+	raw_sc(0x5A, 0x80076000, (unsigned int)srcfile, srcfile_end - srcfile);
+	raw_sc(0x5A, 0x00082000, (unsigned int)eenull, eenull_end - eenull);
+	raw_sc(0x64, 0, 0, 0);
+	raw_sc(0x64, 2, 0, 0);
+	raw_sc(0x74, 0x5B, 0x80076000, 0);
+	for (i = 0; i < 6; i++)
+		raw_sc(0x74, sc[i], raw_sc(0x5B, sc[i], 0, 0), 0);
+	for (i = 0; i < 3; i++) {
+		int id = raw_sc(0xFC, 1000 * (i + 1), (unsigned int)alarm_cb, 0);   /* HSYNC ticks */
+		if (id < 0)
+			printf("# TESTDISC: SetAlarm failed %d\n", id);
+	}
+	for (t = 0; t < 50000000 && alarm_hits < 3; t++)
+		;
+	printf("# TESTDISC: patched alarms fired %d of 3\n", alarm_hits);
+}
+
 int main(int argc, char **argv)
 {
 	volatile u64x *q = (volatile u64x *)((unsigned int)pkt | 0x20000000);
 	int i, n = 0;
 	printf("# TESTDISC: running, argc %d\n", argc);
+	{
+		const unsigned int *p;
+		unsigned int k = 0, bad = 0;
+		for (p = pattern; p < pattern_end; p++, k++)
+			if (*p != k * 2654435761u)
+				bad++;
+		printf("# TESTDISC: segment data %s (%u words, %u wrong)\n", bad ? "BAD" : "ok", k, bad);
+	}
+	test_alarm_patch();
 	for (i = 0; i < argc; i++)
 		printf("# TESTDISC: argv[%d] = %s\n", i, argv[i]);
 	sceSifInitRpc(0);

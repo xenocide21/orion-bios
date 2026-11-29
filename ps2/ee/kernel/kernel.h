@@ -143,6 +143,8 @@ void resume_ctx(ctx_t *c) __attribute__((noreturn));
 
 /* main.c */
 void kputs(const char *s);
+void intc_set_khandler(int i, void *f);
+void *intc_get_khandler(int i);
 void kprintf(const char *fmt, ...);
 void kpanic(const char *msg) __attribute__((noreturn));
 const void *rom_find(const char *name, u32 *size);

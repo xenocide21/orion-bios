@@ -275,6 +275,20 @@ static void run_chain(handler_t *h, int cause)
 	}
 }
 
+/* kernel-level INTC handlers installed by kernel patches (SetSyscall
+ * 0x120+n): they replace this kernel's dispatch for that INTC. They end
+ * with "ei", so interrupts are masked again after each. */
+static void *intc_khandler[16];
+void intc_set_khandler(int i, void *f)
+{
+	u32 bit = 1u << (i & 15);
+	intc_khandler[i & 15] = f;
+	/* the original kernel keeps these INTCs unmasked (writing a 1 toggles) */
+	if (f && !(HW32(INTC_MASK) & bit))
+		HW32(INTC_MASK) = bit;
+}
+void *intc_get_khandler(int i) { return intc_khandler[i & 15]; }
+
 void interrupt_dispatch(void)
 {
 	u32 cause;
@@ -300,6 +314,11 @@ void interrupt_dispatch(void)
 						call_gp = sbus_gp[b];
 						call_handler(sbus_handlers[b], b, 0, 0);
 					}
+			}
+			if (i < 16 && intc_khandler[i]) {
+				((void (*)(void))intc_khandler[i])();
+				__asm__ volatile("di\n sync.p");
+				continue;
 			}
 			run_chain(intc_chain[i], i);
 			if (i == INTC_TIM3) {
@@ -337,6 +356,7 @@ void intr_reset(void)
 	kmemset(intc_chain, 0, sizeof(intc_chain));
 	kmemset(dmac_chain, 0, sizeof(dmac_chain));
 	kmemset(alarms, 0, sizeof(alarms));
+	kmemset(intc_khandler, 0, sizeof(intc_khandler));
 	vsync_flag = 0;
 	vsync_csr = 0;
 	/* mask everything, clear pending */

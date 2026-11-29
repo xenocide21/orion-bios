@@ -26,11 +26,16 @@ drive. It holds no Sony code.
   the ROM (SIO2MAN, PADMAN, MCMAN, MCSERV, LIBSD).
 - OSDSYS: the Orion boot screen with its sound, then it reads SYSTEM.CNF and
   boots the disc. PlayStation 1 discs are not supported.
+- The kernel patches program libraries install at start-up (the alarm
+  patch: SetAlarm at 0xFC-0xFF, the TIM3 handler slot 0x12C and the
+  user-mode callback return through syscall 8).
+- Runs on PCSX2 2.x (tested on 2.8.2) as well as the LRPS2 test core.
 
 ## Still to do
 
-- Commercial games are untested. They use kernel calls and module
-  functions this BIOS may not have yet.
+- Commercial games: early reports on PCSX2 2.8 show several start and
+  reach their menus' loading stages; others still crash or hang. They use
+  kernel calls and module functions this BIOS may not have yet.
 - PS2 CD-ROM (blue-bottom) discs: only DVD images boot so far.
 - No browser, memory card manager or settings screen.
 
@@ -83,6 +88,9 @@ boot before, and a few of them had bugs that only show up then:
 - SYSMEM: never added a new block table when the first one filled up.
 - INTRMAN: read the DMA interrupt flags from the wrong bits.
 - MODLOAD: treated a successful file read as a failure.
+- LOADFILE: when a program segment started inside data already read into
+  the other half of its double buffer, it sent the wrong memory to the EE
+  (programs with a small first segment loaded as garbage).
 - CDVDMAN: read command results with an inverted check, called the read
   callback without its argument, inverted the read error check, and
   mis-split paths into directories.
