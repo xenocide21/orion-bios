@@ -23,6 +23,7 @@ static int crt_interlace, crt_mode = 2, crt_ffmd;
 
 void gs_set_crt(int interlace, int mode, int ffmd)
 {
+	u64 smode1;
 	crt_interlace = interlace & 1;
 	crt_mode = mode;
 	crt_ffmd = ffmd & 1;
@@ -30,24 +31,29 @@ void gs_set_crt(int interlace, int mode, int ffmd)
 	HW64(GS_PMODE) = 0;
 	switch (mode) {
 	case 0x03: case 0x01:                       /* PAL */
-		HW64(GS_SMODE1) = SMODE1(4, 32, 1, 0, 3, 0, 1, 1, 0, 0, 4, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0);
+		smode1 = SMODE1(4, 32, 1, 0, 3, 0, 1, 1, 0, 0, 4, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0);
 		HW64(GS_SYNCH1) = SYNCH1(48, 136, 1680, 1, 1100);
 		HW64(GS_SYNCH2) = SYNCH2(1240, 1680);
 		HW64(GS_SYNCV) = SYNCV(5, 5, 33, 0, 576, 5);
 		break;
 	case 0x50:                                  /* 480p */
-		HW64(GS_SMODE1) = SMODE1(4, 32, 1, 0, 0, 0, 1, 1, 0, 0, 2, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1);
+		smode1 = SMODE1(4, 32, 1, 0, 0, 0, 1, 1, 0, 0, 2, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1);
 		HW64(GS_SYNCH1) = SYNCH1(32, 120, 1680, 1, 800);
 		HW64(GS_SYNCH2) = SYNCH2(1240, 1680);
 		HW64(GS_SYNCV) = SYNCV(6, 0, 30, 0, 480, 6);
 		break;
 	default:                                    /* NTSC */
-		HW64(GS_SMODE1) = SMODE1(4, 32, 1, 0, 2, 0, 1, 1, 0, 0, 4, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0);
+		smode1 = SMODE1(4, 32, 1, 0, 2, 0, 1, 1, 0, 0, 4, 0, 0, 0, 0, 0, 1, 1, 1, 1, 0);
 		HW64(GS_SYNCH1) = SYNCH1(32, 120, 1680, 1, 800);
 		HW64(GS_SYNCH2) = SYNCH2(1240, 1680);
 		HW64(GS_SYNCV) = SYNCV(1, 0, 26, 0, 480, 6);
 		break;
 	}
+	/* SINT set holds the video clock PLL in reset; the original writes
+	 * SMODE1 with it set, then again with it clear. While it stays set
+	 * there is no vsync (PCSX2 2.x models this: no CSR VSINT). */
+	HW64(GS_SMODE1) = smode1;
+	HW64(GS_SMODE1) = smode1 & ~(1ull << 17);
 	HW64(GS_SMODE2) = (u64)crt_interlace | (u64)crt_ffmd << 1;
 	HW64(GS_SRFSH) = 8;
 	HW64(GS_IMR) = gs_imr;
