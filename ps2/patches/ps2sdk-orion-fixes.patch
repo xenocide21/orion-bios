@@ -442,7 +442,7 @@ index 3de49b1..d6980f2 100644
      if (thctx.debug_flags & 0x20) {
          _sw(~(1 << ((thctx.run_next->tag.id - 1) & 7)), 0xbf802070);
 diff --git a/iop/system/threadman/src/thevent.c b/iop/system/threadman/src/thevent.c
-index f2c7f85..e83c610 100644
+index f2c7f85..ab2d913 100644
 --- a/iop/system/threadman/src/thevent.c
 +++ b/iop/system/threadman/src/thevent.c
 @@ -85,7 +85,7 @@ int DeleteEventFlag(int ef)
@@ -478,6 +478,20 @@ index f2c7f85..e83c610 100644
      }
  
      if ((int)num_wakeups > (int)0) {
+@@ -312,7 +317,12 @@ int WaitEventFlag(int ef, u32 bits, int mode, u32 *resbits)
+     thread->wait_type  = TSW_EVENTFLAG;
+     thread->wait_event = &evt->event;
+     thread->event_bits = bits;
+-    thread->event_mode = bits;
++    /* Orion: the mode, not the bits again. With the bits here an OR wait
++     * on several bits was treated as an AND wait (and WEF_CLEAR followed
++     * bit 4 of the bits), so a thread waiting for "any of these" slept on
++     * after one of them was set: the pad driver's transfer threads hung
++     * after their first transfer ("padman: *** VBLANK OVERLAP ***"). */
++    thread->event_mode = mode;
+     thctx.run_next     = NULL;
+     evt->event.waiter_count++;
+     list_insert(&evt->event.waiters, &thread->queue);
 diff --git a/iop/system/timrman/src/timrman.c b/iop/system/timrman/src/timrman.c
 index 132f97f..dc940c2 100644
 --- a/iop/system/timrman/src/timrman.c

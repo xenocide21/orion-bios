@@ -129,6 +129,11 @@ boot before, and a few of them had bugs that only show up then:
   timers that had been set up (inverted check), 32-bit compare values
   skipped timer 3, StopHardTimer and SetOverflowHandler left interrupts
   disabled, and FreeHardTimer reset the timer only while it still had users.
+- THREADMAN: WaitEventFlag stored the wait bits where the wait mode
+  belongs, so a WEF_OR wait on several bits behaved as WEF_AND (and
+  WEF_CLEAR followed bit 4 of the bits). The controller driver's threads
+  hung after their first transfers: no buttons in the boot screen, and
+  "padman: *** VBLANK OVERLAP ***" with a black screen in games.
 - THREADMAN: SetEventFlag, when it woke exactly one waiting thread,
   started whatever its loop variable pointed at afterwards rather than that
   thread; once the loop had run to the end that was the event flag itself,
