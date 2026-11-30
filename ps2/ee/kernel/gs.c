@@ -27,7 +27,10 @@ void gs_set_crt(int interlace, int mode, int ffmd)
 	crt_interlace = interlace & 1;
 	crt_mode = mode;
 	crt_ffmd = ffmd & 1;
-	HW64(GS_CSR) = 0x200;                       /* reset the GS */
+	/* No GS reset here: the original leaves the GS alone, and a reset sets
+	 * IMR back to all-masked. Games write IMR directly (Gran Turismo 3
+	 * unmasks FINISH that way, then calls SetGsCrt as a race starts and
+	 * waits for FINISH interrupts that a reset here had masked again). */
 	HW64(GS_PMODE) = 0;
 	switch (mode) {
 	case 0x03: case 0x01:                       /* PAL */
@@ -56,7 +59,6 @@ void gs_set_crt(int interlace, int mode, int ffmd)
 	HW64(GS_SMODE1) = smode1 & ~(1ull << 17);
 	HW64(GS_SMODE2) = (u64)crt_interlace | (u64)crt_ffmd << 1;
 	HW64(GS_SRFSH) = 8;
-	HW64(GS_IMR) = gs_imr;
 }
 
 void gs_init(void)
