@@ -113,6 +113,52 @@ index 5d299a9..9c33bd3 100644
          return 0;
      }
  
+diff --git a/iop/security/secrman/src/secrman.c b/iop/security/secrman/src/secrman.c
+index d895a8c..0fa0b6e 100644
+--- a/iop/security/secrman/src/secrman.c
++++ b/iop/security/secrman/src/secrman.c
+@@ -31,6 +31,14 @@ int IsDEX;
+ 
+ extern struct irx_export_table _exp_secrman;
+ 
++/* Orion: remember the last step each card authentication reached, so the
++ * log can say where it stopped (the step messages are compiled out). */
++static const char *secr_last = "start\n";
++#ifndef DEBUG
++#undef _printf
++#define _printf(fmt, ...) (secr_last = (fmt))
++#endif
++
+ #if 0
+ static void _printf(const char *format, ...);
+ #endif
+@@ -562,7 +570,26 @@ void SecrSetMcDevIDHandler(McDevIDHandler_t handler)
+ 
+ // 0x000000a4 - export #06
+ // This is the most badass function in the whole file. Not only was it difficult to see whether I got all the pointers right, it invokes many functions, making it a difficult one to debug. I tried to make the buffer names the same as within the FMCB PS3MCA bundle's Card_Authentificate() function.
++static int SecrAuthCard_(int port, int slot, int cnum);
+ int SecrAuthCard(int port, int slot, int cnum)
++{
++    static int last[2][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}};
++    static int fails;
++    int r;
++
++    secr_last = "start\n";
++    r = SecrAuthCard_(port, slot, cnum);
++    if (last[port & 1][slot & 3] != r || (r == 0 && fails < 4)) {
++        /* mcman numbers the card ports 2 and 3; the step text ends in \n */
++        printf("# secrman: memory card %d auth %s, last step: %s", (port & 1) + 1, r ? "ok" : "FAILED", secr_last);
++        if (r == 0)
++            fails++;
++    }
++    last[port & 1][slot & 3] = r;
++    return r;
++}
++
++static int SecrAuthCard_(int port, int slot, int cnum)
+ {
+     unsigned char MechaChallenge2[8], CardIV[8], CardMaterial[8], CardNonce[8], MechaChallenge1[8], MechaChallenge3[8], CardResponse1[8], CardResponse2[8], CardResponse3[8];
+ 
 diff --git a/iop/system/igreeting/src/igreeting.c b/iop/system/igreeting/src/igreeting.c
 index dfa09e3..16e01f4 100644
 --- a/iop/system/igreeting/src/igreeting.c
@@ -257,6 +303,68 @@ index 2459ac3..50b83fd 100644
  	{
  		CpuSuspendIntr(&state);
  		FreeSysMemory(tmp_mem);
+diff --git a/iop/system/sifcmd/Makefile b/iop/system/sifcmd/Makefile
+index 42acc77..d7f1a1f 100644
+--- a/iop/system/sifcmd/Makefile
++++ b/iop/system/sifcmd/Makefile
+@@ -13,6 +13,7 @@ IOP_IMPORT_INCS += \
+ 	system/loadcore \
+ 	system/sifman \
+ 	system/stdio \
++	system/sysmem \
+ 	system/threadman
+ 
+ IOP_OBJS = sifcmd.o sifrpc.o exports.o imports.o
+diff --git a/iop/system/sifcmd/src/imports.lst b/iop/system/sifcmd/src/imports.lst
+index f1600f3..2c697e3 100644
+--- a/iop/system/sifcmd/src/imports.lst
++++ b/iop/system/sifcmd/src/imports.lst
+@@ -42,3 +42,7 @@ I_iSetEventFlag
+ I_ClearEventFlag
+ I_WaitEventFlag
+ thevent_IMPORTS_end
++
++sysmem_IMPORTS_start
++I_Kprintf
++sysmem_IMPORTS_end
+diff --git a/iop/system/sifcmd/src/irx_imports.h b/iop/system/sifcmd/src/irx_imports.h
+index 58a0b36..f1759c0 100644
+--- a/iop/system/sifcmd/src/irx_imports.h
++++ b/iop/system/sifcmd/src/irx_imports.h
+@@ -21,6 +21,7 @@
+ #include <loadcore.h>
+ #include <sifman.h>
+ #include <stdio.h>
++#include <sysmem.h>
+ #include <thbase.h>
+ #include <thevent.h>
+ 
+diff --git a/iop/system/sifcmd/src/sifrpc.c b/iop/system/sifcmd/src/sifrpc.c
+index e7c41c0..5376585 100644
+--- a/iop/system/sifcmd/src/sifrpc.c
++++ b/iop/system/sifcmd/src/sifrpc.c
+@@ -300,6 +300,21 @@ static void _request_bind(void *data, void *harg)
+ 	spkt->cd = rpkt->cd;
+ 	spkt->sd = _search_svdata(rpkt->sid, sci);
+ 	spkt->buf = spkt->sd ? spkt->sd->buf : NULL;
++	if ( !spkt->sd )
++	{
++		/* Orion: the EE keeps retrying a bind until the server exists, so a
++		 * missing server is a silent hang; say which one, once per id. */
++		static int missing[16], nmissing;
++		int i;
++
++		for ( i = 0; i < nmissing && missing[i] != (int)rpkt->sid; i += 1 )
++			;
++		if ( i == nmissing && nmissing < 16 )
++		{
++			missing[nmissing++] = rpkt->sid;
++			Kprintf("# sifrpc: EE wants RPC server 0x%08x, not registered (yet)\n", rpkt->sid);
++		}
++	}
+ 	if ( isceSifSendCmd(SIF_CMD_RPC_END, spkt, sizeof(sif_rpc_tbl_data_t), NULL, NULL, 0) )
+ 		return;
+ 	clk.hi = 0;
 diff --git a/iop/system/stdio/src/exports.tab b/iop/system/stdio/src/exports.tab
 index ecaab95..f11b82a 100644
 --- a/iop/system/stdio/src/exports.tab
