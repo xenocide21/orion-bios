@@ -12,6 +12,8 @@
 u32 cpu_timer_im;
 tcb_t threads[MAX_THREADS] __attribute__((aligned(16)));
 static sema_t semas[MAX_SEMAS];
+static int sema_free[MAX_SEMAS];          /* free semaphore ids (a stack) */
+static int sema_nfree = -1;               /* -1: not built yet */
 static tcb_t *readyq[NUM_PRIO];          /* head of each priority's queue */
 tcb_t *current;
 int need_resched;
@@ -24,13 +26,14 @@ static char exec_argbuf[256];
 static char *exec_argv[ARGS_MAX];
 
 #define TH_SELF 0
-#define ERR_ILLEGAL_THID -406
-#define ERR_UNKNOWN_THID -407
-#define ERR_NOT_DORMANT -414
-#define ERR_DORMANT -413
-#define ERR_NOT_WAIT -416
-#define ERR_SEMA_ZERO -419
-#define ERR_UNKNOWN_SEMID -408
+/* The EE kernel reports every error as -1 (unlike the IOP's codes). */
+#define ERR_ILLEGAL_THID -1
+#define ERR_UNKNOWN_THID -1
+#define ERR_NOT_DORMANT -1
+#define ERR_DORMANT -1
+#define ERR_NOT_WAIT -1
+#define ERR_SEMA_ZERO -1
+#define ERR_UNKNOWN_SEMID -1
 
 static int tid(tcb_t *t) { return t - threads; }
 
@@ -140,6 +143,7 @@ void threads_reset_all(void)
 		threads[i].used = 0;
 	for (i = 0; i < MAX_SEMAS; i++)
 		semas[i].used = 0;
+	sema_nfree = -1;
 	kmemset(readyq, 0, sizeof(readyq));
 	current = &threads[0];
 	threads[0].status = THS_RUN;
@@ -325,7 +329,7 @@ s32 sys_ChangeThreadPriority(int id, int prio)
 	if (!t || t == &threads[0])
 		return ERR_UNKNOWN_THID;
 	if (prio < 0 || prio >= NUM_PRIO)
-		return -403;
+		return -1;
 	old = t->prio;
 	if (t->status == THS_READY || t->status == THS_RUN) {
 		ready_remove(t);
@@ -341,7 +345,7 @@ s32 sys_RotateThreadReadyQueue(int prio)
 {
 	tcb_t *h;
 	if (prio < 0 || prio >= NUM_PRIO)
-		return -403;
+		return -1;
 	h = readyq[prio];
 	if (h && h->next) {
 		ready_remove(h);
@@ -373,8 +377,10 @@ s32 sys_GetThreadId(void) { return tid(current); }
 s32 sys_ReferThreadStatus(int id, ee_thread_t *p)
 {
 	tcb_t *t = get_thread(id);
+	/* A deleted thread reads as status 0, not an error: the original
+	 * kernel just reports the free slot (some games poll for this). */
 	if (!t)
-		return ERR_UNKNOWN_THID;
+		return (id > 0 && id < MAX_THREADS) ? 0 : -1;
 	if (p) {
 		p->status = t->status;
 		p->func = t->func;
@@ -457,7 +463,7 @@ s32 sys_ResumeThread(int id)
 	if (!t || t == current)
 		return ERR_UNKNOWN_THID;
 	if (!(t->status & THS_SUSPEND))
-		return -415;
+		return -1;
 	t->status &= ~THS_SUSPEND;
 	if (!t->status) {
 		t->status = THS_READY;
@@ -478,8 +484,10 @@ s32 sys_SetupThread(void *gp, void *stack, int stack_size, struct sargs *args, v
 {
 	tcb_t *t = current;
 	u32 top;
+	/* "end of memory" leaves the top 4 KB free, as the original kernel
+	 * does; some programs size their heap to the byte from this. */
 	if (stack == (void *)-1)
-		stack = (void *)(0x02000000 - stack_size);
+		stack = (void *)(0x02000000 - 0x1000 - stack_size);
 	t->gp = gp;
 	t->stack = stack;
 	t->stack_size = stack_size;
@@ -495,6 +503,9 @@ s32 sys_SetupThread(void *gp, void *stack, int stack_size, struct sargs *args, v
 			args->argv[i] = args->payload + n;
 			n += len;
 		}
+		args->argc = i;
+		if (i < 16)
+			args->argv[i] = 0;               /* argv[argc] is NULL */
 	}
 	top = ((u32)stack + stack_size) & ~15;
 	return top - 0x2A0;
@@ -515,6 +526,27 @@ s32 sys_SetupHeap(void *base, int size)
 s32 sys_EndOfHeap(void) { return (u32)current->heap_base + current->heap_size; }
 
 /* ---- semaphores --------------------------------------------------------- */
+/* The most recently deleted id is handed out next, as in the original
+ * kernel's free list. Id 0 stays unused: ps2sdk programs treat a semaphore
+ * id of 0 as "not created". */
+
+static int sema_alloc(void)
+{
+	int i;
+	if (sema_nfree < 0) {                     /* first use */
+		for (i = 0; i < MAX_SEMAS - 1; i++)
+			sema_free[i] = MAX_SEMAS - 1 - i;    /* 1 on top */
+		sema_nfree = MAX_SEMAS - 1;
+	}
+	return sema_nfree ? sema_free[--sema_nfree] : -1;
+}
+
+static void sema_release(int id)
+{
+	if (sema_nfree >= 0 && sema_nfree < MAX_SEMAS)
+		sema_free[sema_nfree++] = id;
+}
+
 static sema_t *get_sema(int id)
 {
 	if (id < 0 || id >= MAX_SEMAS || !semas[id].used)
@@ -525,22 +557,21 @@ static sema_t *get_sema(int id)
 s32 sys_CreateSema(ee_sema_t *p)
 {
 	int i;
-	if (!p)
+	sema_t *s;
+	if (!p || p->init_count < 0)
 		return -1;
-	for (i = 1; i < MAX_SEMAS; i++) {
-		if (!semas[i].used) {
-			sema_t *s = &semas[i];
-			kmemset(s, 0, sizeof(*s));
-			s->used = 1;
-			s->count = p->init_count;
-			s->init_count = p->init_count;
-			s->max_count = p->max_count;
-			s->attr = p->attr;
-			s->option = p->option;
-			return i;
-		}
-	}
-	return -1;
+	i = sema_alloc();
+	if (i < 0)
+		return -1;
+	s = &semas[i];
+	kmemset(s, 0, sizeof(*s));
+	s->used = 1;
+	s->count = p->init_count;
+	s->init_count = p->init_count;
+	s->max_count = p->max_count;
+	s->attr = p->attr;
+	s->option = p->option;
+	return i;
 }
 
 static void wake_waiter(sema_t *s, int ret)
@@ -568,6 +599,7 @@ s32 sys_DeleteSema(int id)
 	while (s->wait_head)
 		wake_waiter(s, -425);                /* KE_WAIT_DELETE */
 	s->used = 0;
+	sema_release(id);
 	return id;
 }
 

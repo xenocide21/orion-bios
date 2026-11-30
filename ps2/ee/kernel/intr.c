@@ -89,35 +89,66 @@ static int handler_remove(handler_t *pool, handler_t **chain, int cause, int id)
 			break;
 		}
 	h->used = 0;
-	return 0;
+	/* The original returns how many handlers that cause still has, and
+	 * libraries disable the interrupt only when it reaches 0. */
+	{
+		int n = 0;
+		for (h = chain[cause]; h; h = h->next)
+			n++;
+		return n;
+	}
+}
+
+/* Log handler changes, but only the first few per interrupt: some games
+ * add and remove a handler every frame, and a line per frame would slow
+ * them down. */
+static u8 hlog_count[2][16];
+static int hlog(int dmac, int cause)
+{
+	u8 *c = &hlog_count[dmac][cause & 15];
+	if (*c > 12)
+		return 0;
+	if (++*c > 12) {
+		kprintf("# kernel: %s %d handlers change often; not logging them further\n", dmac ? "DMAC" : "INTC", cause);
+		return 0;
+	}
+	return 1;
 }
 
 /* The caller's $gp is in its saved context; interrupt handlers use it. */
 s32 sys_AddIntcHandler(int cause, void *func, int next, void *arg)
 {
 	handler_t *h = handler_add(intc_handlers, intc_chain, cause, func, next, arg);
-	kprintf("# kernel: INTC %d handler %x%s\n", cause, (u32)func, h ? "" : " (no room)");
+	if (!h || hlog(0, cause))
+		kprintf("# kernel: INTC %d handler %x%s\n", cause, (u32)func, h ? "" : " (no room)");
 	return h ? h - intc_handlers : -1;
 }
 
 s32 sys_RemoveIntcHandler(int cause, int id)
 {
 	s32 r = handler_remove(intc_handlers, intc_chain, cause, id);
-	kprintf("# kernel: INTC %d handler %d removed%s\n", cause, id, r < 0 ? " (not found)" : "");
+	if (r < 0)
+		kprintf("# kernel: INTC %d handler %d removed (not found)\n", cause, id);
+	else if (hlog(0, cause))
+		kprintf("# kernel: INTC %d handler %d removed, %d left\n", cause, id, r);
 	return r;
 }
 
 s32 sys_AddDmacHandler(int ch, void *func, int next, void *arg)
 {
 	handler_t *h = handler_add(dmac_handlers, dmac_chain, ch, func, next, arg);
-	kprintf("# kernel: DMAC %d handler %x%s\n", ch, (u32)func, h ? "" : " (no room)");
+	if (!h || hlog(1, ch))
+		kprintf("# kernel: DMAC %d handler %x%s\n", ch, (u32)func, h ? "" : " (no room)");
 	return h ? h - dmac_handlers : -1;
 }
 
 s32 sys_RemoveDmacHandler(int ch, int id)
 {
 	s32 r = handler_remove(dmac_handlers, dmac_chain, ch, id);
-	kprintf("# kernel: DMAC %d handler %d removed%s\n", ch, id, r < 0 ? " (not found)" : "");
+	if (r < 0)
+		kprintf("# kernel: DMAC %d handler %d removed (not found)\n", ch, id);
+	else if (hlog(1, ch))
+		kprintf("# kernel: DMAC %d handler %d removed, %d left\n", ch, id, r);
 	return r;
 }
 
@@ -235,6 +266,10 @@ s32 sys_SetVSyncFlag(u32 *flag, u64 *csr)
 {
 	vsync_flag = flag;
 	vsync_csr = csr;
+	/* the flag is written from the vblank-start interrupt; make sure it
+	 * comes, as the original kernel watches vblank itself */
+	if ((flag || csr) && !(HW32(INTC_MASK) & (1u << INTC_VBON)))
+		HW32(INTC_MASK) = 1u << INTC_VBON;
 	return 0;
 }
 
@@ -322,10 +357,16 @@ void interrupt_dispatch(void)
 			if (!(stat & (1u << i)))
 				continue;
 			HW32(INTC_STAT) = 1u << i;
-			if (i == INTC_VBON && vsync_flag) {
-				*vsync_flag = 1;
+			/* SetVSyncFlag is one-shot: written at the next vblank start,
+			 * then forgotten. Writing every frame would keep scribbling on
+			 * memory (often a stack variable) the program has moved on from. */
+			if (i == INTC_VBON && (vsync_flag || vsync_csr)) {
+				if (vsync_flag)
+					*vsync_flag = 1;
 				if (vsync_csr)
 					*vsync_csr = HW64(GS_CSR);
+				vsync_flag = 0;
+				vsync_csr = 0;
 			}
 			if (i == INTC_SBUS) {
 				u32 f = HW32(SB_SMFLG);
@@ -378,6 +419,7 @@ void intr_reset(void)
 	kmemset(dmac_chain, 0, sizeof(dmac_chain));
 	kmemset(alarms, 0, sizeof(alarms));
 	kmemset(intc_khandler, 0, sizeof(intc_khandler));
+	kmemset(hlog_count, 0, sizeof(hlog_count));
 	sys_SetCPUTimerHandler(0);
 	vsync_flag = 0;
 	vsync_csr = 0;

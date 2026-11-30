@@ -116,6 +116,18 @@ void kernel_exec(const char *path, int argc, char **argv)
 /* ---- syscalls --------------------------------------------------------------- */
 s32 sys_LoadExecPS2(const char *path, int argc, char **argv)
 {
+	/* Some discs pass a bare "\\FILE.ELF;1" with no device; the original
+	 * loader takes that as the disc. */
+	static char full[128];
+	int i, dev = 0;
+	for (i = 0; path && path[i]; i++)
+		if (path[i] == ':')
+			dev = 1;
+	if (path && !dev && i < (int)sizeof(full) - 8) {
+		kmemcpy(full, "cdrom0:", 7);
+		kmemcpy(full + 7, path, i + 1);
+		path = full;
+	}
 	kprintf("# kernel: LoadExecPS2(%s)\n", path ? path : "?");
 	kernel_exec(path, argc, argv);
 }

@@ -9,7 +9,7 @@ drive. It holds no Sony code.
 |---|---|
 | File | `orion-ps2-bios.bin` (4 MB) |
 | Tested in | PCSX2 (libretro core), software renderer |
-| Status | Boots homebrew discs, fast boot and full boot. Commercial games: untested |
+| Status | Boots homebrew discs, fast boot and full boot. Commercial games: some run, others hang or crash |
 
 ## What works
 
@@ -33,6 +33,15 @@ drive. It holds no Sony code.
   patch: SetAlarm at 0xFC-0xFF, the TIM3 handler slot 0x12C and the
   user-mode callback return through syscall 8).
 - Runs on PCSX2 2.x (tested on 2.8.2) as well as the LRPS2 test core.
+- Kernel behaviour checked against two open references, Play! (an
+  emulator with its own high-level PS2 kernel, BSD licence) and fps2bios
+  (a study of the original kernel): removing an interrupt or DMA handler
+  returns how many are left (libraries switch the interrupt off at 0),
+  SetVSyncFlag writes its flag once, at the next vblank, errors are -1, the
+  main stack ends 4 KB below the top of memory, argv[argc] is NULL, a
+  deleted thread reads as status 0, freed semaphore ids are reused first,
+  and LoadExecPS2 accepts a path with no device (the disc). No code was
+  taken from either; they were read for behaviour only.
 
 ## Reading the log
 
