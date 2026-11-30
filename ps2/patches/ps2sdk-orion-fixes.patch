@@ -373,7 +373,7 @@ diff --git a/iop/system/loadcore/src/loadcore.c b/iop/system/loadcore/src/loadco
 index 4a2c22d..76f1986 100644
 --- a/iop/system/loadcore/src/loadcore.c
 +++ b/iop/system/loadcore/src/loadcore.c
-@@ -358,14 +358,6 @@ void loadcore_init(boot_params *in_params)
+@@ -358,14 +358,6 @@
  	// FIXME: wipe current stack contents
  	lc_memset32((int *)((unsigned int)frame_pointer_curfunc & 0x1FFFFF00), stack_pointer_curfunc, 0x11111111);
  #endif
@@ -388,7 +388,7 @@ index 4a2c22d..76f1986 100644
  	if ( params.command )
  	{
  		char *stack_command;
-@@ -392,6 +384,24 @@ void loadcore_init(boot_params *in_params)
+@@ -392,6 +384,24 @@
  	}
  	stack_reboot_handlers = __builtin_alloca(params.NumModules * (sizeof(u32) * 2));
  	reboot_handlers = stack_reboot_handlers;
@@ -413,7 +413,7 @@ index 4a2c22d..76f1986 100644
  
  	for ( i = (unsigned int)QueryBlockTopAddress(0); i != 0xFFFFFFFF;
  				i = (unsigned int)QueryBlockTopAddress(&blocksize_mask_1[blocksize_mask_2]) )
-@@ -431,8 +441,10 @@ void loadcore_init(boot_params *in_params)
+@@ -431,8 +441,10 @@
  						iop_init_entry_t next;
  
  						next.callback = (void *)*stack_reboot_handlers;
@@ -425,7 +425,7 @@ index 4a2c22d..76f1986 100644
  						SetGP((void *)reboot_handler_ptr[1]);
  						((BootupCallback_t)(*reboot_handler_ptr & (~3)))(&next, 1);
  					}
-@@ -542,7 +554,8 @@ void RegisterBootMode(iop_bootmode_t *b)
+@@ -542,7 +554,8 @@
  		bootmode_dst[effective_len] = 0;
  #pragma GCC diagnostic push
  #pragma GCC diagnostic ignored "-Warray-bounds"
@@ -435,7 +435,66 @@ index 4a2c22d..76f1986 100644
  #pragma GCC diagnostic pop
  	}
  }
-@@ -806,7 +819,7 @@ int LinkLibraryEntries(void *addr, int size)
+@@ -591,16 +604,17 @@
+ 
+ void RegisterModule(ModuleInfo_t *mi)
+ {
+-	ModuleInfo_t *image_info;
++	ModuleInfo_t **link;
+ 	int module_index;
+ 
+-	image_info = loadcore_internals.image_info;
+-	while ( image_info && image_info->next && (image_info->next < mi) )
+-	{
+-		image_info = image_info->next;
+-	}
+-	mi->next = image_info;
+-	loadcore_internals.image_info = mi;
++	/* keep the list sorted by address: link mi in front of the first module
++	 * above it (the decompiled walk made mi the new head and dropped every
++	 * module before the spot it found) */
++	link = &loadcore_internals.image_info;
++	while ( *link && *link < mi )
++		link = &(*link)->next;
++	mi->next = *link;
++	*link = mi;
+ 	module_index = loadcore_internals.module_index;
+ 	mi->id = loadcore_internals.module_index & 0xFFFF;
+ 	loadcore_internals.module_index = module_index + 1;
+@@ -610,22 +624,24 @@
+ // cppcheck-suppress constParameterPointer
+ void ReleaseModule(ModuleInfo_t *mi)
+ {
+-	ModuleInfo_t *image_info;
++	ModuleInfo_t **link;
+ 
+ 	if ( !mi )
+ 	{
+ 		return;
+ 	}
+-	image_info = loadcore_internals.image_info;
+-	while ( image_info && (image_info->next != mi) )
+-	{
+-		image_info = image_info->next;
+-	}
+-	if ( !image_info )
++	/* unlink mi wherever it is, the head included (a module that does not
++	 * stay resident, such as a game's memory-clear module, is usually the
++	 * newest and so the head; it used to stay listed after its memory was
++	 * freed, and the next module loaded there linked to itself) */
++	link = &loadcore_internals.image_info;
++	while ( *link && *link != mi )
++		link = &(*link)->next;
++	if ( !*link )
+ 	{
+ 		return;
+ 	}
+-	image_info->next = image_info->next->next;
++	*link = mi->next;
+ 	loadcore_internals.module_count -= 1;
+ }
+ 
+@@ -806,7 +822,7 @@
  	{
  		struct irx_import_table *importtmp1;
  
@@ -444,7 +503,7 @@ index 4a2c22d..76f1986 100644
  		if ( importtmp1->magic == 0x41E00000 && CheckCallerStub(importtmp1) && (importtmp1->mode & 7) == 0 )
  		{
  			if ( aLinkLibEntries(importtmp1) )
-@@ -1056,7 +1069,8 @@ static int aUnLinkLibEntries(struct irx_import_table *a1, const struct irx_impor
+@@ -1056,7 +1072,8 @@
  static void lc_memset32(int *b, int c, int len)
  {
  	int i;
