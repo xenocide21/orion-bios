@@ -39,37 +39,75 @@ typedef struct {
 #define SIF_COPY_QW 7
 #define SIF_QW_PER_XFER (1 + 1 + SIF_COPY_QW + 1)   /* CNT, IOP tag, copy, REF */
 
-static u64 sif_tags[MAX_SIF_TAGS * SIF_QW_PER_XFER * 2] __attribute__((aligned(64)));
-static u32 sif_trid;                     /* id of the chain on channel 6 */
+/* Transfers are queued: while channel 6 is still sending, a new chain is
+ * built in the next slot and started from the channel 6 completion
+ * interrupt (sif1_kick). The original kernel queues too; the libraries
+ * games link do not retry a 0 (sceSifCallRpc just gives up and a caller
+ * waiting for its reply hangs: Guitar Hero III), and waiting here instead
+ * eats the caller's frame time (Guitar Hero's intro movie decoder runs on a
+ * per-frame budget and hung once the waits pushed it past the end of a
+ * frame). Only a full queue waits. */
+#define SIF_SLOTS 8
+typedef struct {
+	u64 tags[MAX_SIF_TAGS * SIF_QW_PER_XFER * 2] __attribute__((aligned(64)));
+	u32 id, chcr;
+} sif_chain_t;
+
+static sif_chain_t sif_chains[SIF_SLOTS] __attribute__((aligned(64)));
+static int sif_head, sif_count, sif_running;
+static u32 sif_next_id;
 static u32 sif_sysreg[4];                /* SIF_SYSREG_* (software registers) */
+
+#define D6_CIS_MASK (1u << 22)
 
 static int sif1_busy(void)
 {
 	return (HW32(D6_CHCR) & 0x100) != 0;
 }
 
+/* Retire the chain that finished and start the next queued one. Called
+ * from the channel 6 interrupt and from every SIF call (interrupts are off
+ * in the kernel). */
+void sif1_kick(void)
+{
+	sif_chain_t *c;
+	if (sif1_busy())
+		return;
+	if (sif_running) {
+		sif_running = 0;
+		sif_head = (sif_head + 1) % SIF_SLOTS;
+		sif_count--;
+	}
+	if (!sif_count)
+		return;
+	c = &sif_chains[sif_head];
+	if (!(HW32(D_STAT) & D6_CIS_MASK))   /* completion interrupt: mask bits toggle */
+		HW32(D_STAT) = D6_CIS_MASK;
+	HW32(D6_QWC) = 0;
+	HW32(D6_TADR) = (u32)c->tags & 0x1FFFFFFF;
+	sif_running = 1;
+	HW32(D6_CHCR) = c->chcr;
+}
+
 s32 sys_SifSetDma(sif_dma_t *t, s32 count)
 {
-	volatile u64 *p = (volatile u64 *)((u32)sif_tags | 0xA0000000);
+	sif_chain_t *c;
+	volatile u64 *p;
 	u32 chcr = 0x105;                    /* from memory, chain, start */
 	int i;
 
 	if (count <= 0 || count > MAX_SIF_TAGS)
 		return 0;
-	/* Channel 6 still sending the previous chain: wait for it rather than
-	 * fail. The original kernel queues the transfer, and the libraries
-	 * games link (unlike ps2sdk) do not retry a 0: sceSifCallRpc just
-	 * gives up, and a caller already waiting for the reply hangs (Guitar
-	 * Hero III's stream polling stopped when a 128 KB upload was still
-	 * going out). The IOP drains SIF1 on its own, so this ends; the bound
-	 * only guards against an IOP that stopped receiving. */
-	if (sif1_busy()) {
+	sif1_kick();
+	if (sif_count == SIF_SLOTS) {        /* queue full: wait for a slot */
 		u32 spin = 0;
-		while (sif1_busy() && ++spin < 0x4000000)
-			;
-		if (sif1_busy())
+		while (sif_count == SIF_SLOTS && ++spin < 0x4000000)
+			sif1_kick();
+		if (sif_count == SIF_SLOTS)
 			return 0;
 	}
+	c = &sif_chains[(sif_head + sif_count) % SIF_SLOTS];
+	p = (volatile u64 *)((u32)c->tags | 0xA0000000);
 
 	for (i = 0; i < count; i++) {
 		int last = i == count - 1;
@@ -105,18 +143,24 @@ s32 sys_SifSetDma(sif_dma_t *t, s32 count)
 	}
 	__asm__ volatile("sync.l");
 
-	sif_trid = ((sif_trid + 1) & 0xFFFF) | 1;
-	HW32(D6_QWC) = 0;
-	HW32(D6_TADR) = (u32)sif_tags & 0x1FFFFFFF;
-	HW32(D6_CHCR) = chcr;
-	return (s32)sif_trid;
+	sif_next_id = ((sif_next_id + 1) & 0xFFFF) | 1;
+	c->id = sif_next_id;
+	c->chcr = chcr;
+	sif_count++;
+	sif1_kick();
+	return (s32)c->id;
 }
 
 /* >0 queued, 0 running, <0 finished */
 s32 sys_SifDmaStat(u32 id)
 {
-	if (id == sif_trid && sif1_busy())
-		return 0;
+	int i;
+	sif1_kick();
+	for (i = 0; i < sif_count; i++) {
+		sif_chain_t *c = &sif_chains[(sif_head + i) % SIF_SLOTS];
+		if (c->id == id)
+			return (i == 0 && sif_running) ? 0 : 1;
+	}
 	return -1;
 }
 
@@ -132,6 +176,7 @@ void sys_SifSetDChain(void)
 void sys_SifStopDma(void)
 {
 	HW32(D6_CHCR) = HW32(D6_CHCR) & ~0x100u;
+	sif_head = sif_count = sif_running = 0;  /* drop the queue too */
 }
 
 s32 sys_SifSetReg(u32 reg, u32 val)
@@ -178,6 +223,7 @@ void sif_init(void)
 	int i;
 	for (i = 0; i < 4; i++)
 		sif_sysreg[i] = 0;
+	sif_head = sif_count = sif_running = 0;
 	HW32(D6_CHCR) = 0;
 	HW32(D5_CHCR) = 0;
 	HW32(D_STAT) = (1 << 5) | (1 << 6);  /* clear SIF0/SIF1 completion */

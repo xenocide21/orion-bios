@@ -214,6 +214,22 @@ void flush_icache(void)
 	}
 }
 
+/* COP0 Config as the original kernel leaves it for programs: kseg0
+ * cacheable (K0 = 3), branch prediction (BPE), non-blocking loads (NBE),
+ * data and instruction caches (DCE, ICE) and dual issue (DIE). The reset
+ * value (0x440) has all of these off: the EE then runs at a fraction of
+ * its speed (PCSX2 counts half speed without DIE), and games with
+ * per-frame time budgets overrun them (Guitar Hero's intro movie decoder
+ * hung waiting for a timer deadline it could no longer reach). The caches
+ * are written back and invalidated first so turning them on is safe. */
+#define CONFIG_PROGRAM 0x00073443u
+void cpu_config_init(void)
+{
+	flush_dcache();
+	flush_icache();
+	__asm__ volatile("mtc0 %0, $16\n sync.p" ::"r"(CONFIG_PROGRAM));
+}
+
 /* ---- TLB: the standard layout games and homebrew expect ----------------
  * (as listed in ps2sdk's InitTLB, ee/kernel/src/tlbfunc.c, AFL 2.0) */
 static const u32 tlb_table[][4] = {
@@ -286,6 +302,7 @@ void kernel_main(void)
 		*p = 0;
 	kputs("\n# Orion PS2 BIOS - EE kernel\n");
 	init_tlb();
+	cpu_config_init();
 	syscalls_init();
 	threads_init();
 	intr_init();

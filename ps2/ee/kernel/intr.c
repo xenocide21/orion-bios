@@ -397,6 +397,8 @@ void interrupt_dispatch(void)
 			if (!(pend & (1u << ch)))
 				continue;
 			HW32(D_STAT) = 1u << ch;
+			if (ch == 6)
+				sif1_kick();             /* start the next queued SIF1 chain */
 			run_chain(dmac_chain[ch], ch);
 		}
 	}

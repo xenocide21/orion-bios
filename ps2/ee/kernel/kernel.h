@@ -186,6 +186,7 @@ void gs_set_crt(int interlace, int mode, int ffmd);
 
 /* sif.c */
 void sif_init(void);
+void sif1_kick(void);
 
 /* exec.c */
 int exec_load_elf(const void *image, u32 size, u32 *entry, u32 *gp);
