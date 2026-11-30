@@ -7,9 +7,9 @@
  * ahead of the data, then a REF tag for the data itself. The last is REFE
  * and its IOP tag has bit 31 set, which ends the IOP side too.
  *
- * Transfers are not queued behind a running chain: while channel 6 is
- * busy, SifSetDma returns 0 and the caller retries (ps2sdk does), so the
- * kernel never spins waiting on the IOP. */
+ * While channel 6 is still sending the previous chain, SifSetDma waits for
+ * it instead of failing: the libraries games link do not retry a 0 (see
+ * sys_SifSetDma). The head of each transfer is copied at call time. */
 #include "kernel.h"
 
 #define D6_CHCR 0x1000C400
@@ -30,7 +30,16 @@ typedef struct {
 	s32 attr;
 } sif_dma_t;
 
-static u64 sif_tags[MAX_SIF_TAGS * 6] __attribute__((aligned(64)));
+/* The first SIF_COPY_QW quadwords of each transfer are copied into the tag
+ * buffer when SifSetDma is called; only the rest is read from the caller's
+ * memory by the DMA. Programs rely on this: they send a command block and
+ * reuse or clear its buffer as soon as the call returns (Guitar Hero III's
+ * stream library resets its command list, so the IOP got an empty one and
+ * never started the music). 7 quadwords is what the original kernel copies. */
+#define SIF_COPY_QW 7
+#define SIF_QW_PER_XFER (1 + 1 + SIF_COPY_QW + 1)   /* CNT, IOP tag, copy, REF */
+
+static u64 sif_tags[MAX_SIF_TAGS * SIF_QW_PER_XFER * 2] __attribute__((aligned(64)));
 static u32 sif_trid;                     /* id of the chain on channel 6 */
 static u32 sif_sysreg[4];                /* SIF_SYSREG_* (software registers) */
 
@@ -41,33 +50,57 @@ static int sif1_busy(void)
 
 s32 sys_SifSetDma(sif_dma_t *t, s32 count)
 {
-	volatile u64 *tag = (volatile u64 *)((u32)sif_tags | 0xA0000000);
+	volatile u64 *p = (volatile u64 *)((u32)sif_tags | 0xA0000000);
 	u32 chcr = 0x105;                    /* from memory, chain, start */
 	int i;
 
-	if (count <= 0 || count > MAX_SIF_TAGS || sif1_busy())
+	if (count <= 0 || count > MAX_SIF_TAGS)
 		return 0;
+	/* Channel 6 still sending the previous chain: wait for it rather than
+	 * fail. The original kernel queues the transfer, and the libraries
+	 * games link (unlike ps2sdk) do not retry a 0: sceSifCallRpc just
+	 * gives up, and a caller already waiting for the reply hangs (Guitar
+	 * Hero III's stream polling stopped when a 128 KB upload was still
+	 * going out). The IOP drains SIF1 on its own, so this ends; the bound
+	 * only guards against an IOP that stopped receiving. */
+	if (sif1_busy()) {
+		u32 spin = 0;
+		while (sif1_busy() && ++spin < 0x4000000)
+			;
+		if (sif1_busy())
+			return 0;
+	}
 
 	for (i = 0; i < count; i++) {
 		int last = i == count - 1;
+		int spr = (t[i].attr & SIF_DMA_SPR) != 0;
+		u64 irq = (t[i].attr & SIF_DMA_INT_O) ? (1ull << 31) : 0;
 		u32 qwc = ((u32)t[i].size + 15) >> 4;
 		u32 src = t[i].src & 0x1FFFFFFF;
-		u32 iop;
-		volatile u64 *p = tag + i * 6;
-		if (t[i].attr & SIF_DMA_SPR)
+		u32 copy = (spr || qwc < SIF_COPY_QW) ? (spr ? 0 : qwc) : SIF_COPY_QW;
+		u32 rest = qwc - copy;
+		u32 iop, k;
+		if (spr)
 			src = (t[i].src & 0x3FF0) | 0x80000000;
 		iop = (t[i].dest & 0xFFFFFF) | (last ? 0x80000000 : 0) |
 		      ((t[i].attr & SIF_DMA_INT_I) ? 0x40000000 : 0);
-		/* CNT, one qword: the IOP's tag {address | flags, words} */
-		p[0] = 1 | (1ull << 28);
+		/* CNT (END when nothing follows): the IOP's tag {address | flags,
+		 * words}, then the copied head of the data */
+		p[0] = (u64)(1 + copy) | ((u64)(rest ? 1 : (last ? 7 : 1)) << 28) | (rest ? 0 : irq);
 		p[1] = 0;
 		p[2] = (u64)iop | ((u64)(qwc * 4) << 32);
 		p[3] = 0;
-		/* REF (REFE on the last): the data */
-		p[4] = (u64)qwc | ((u64)(last ? 0 : 3) << 28) |
-		       ((t[i].attr & SIF_DMA_INT_O) ? (1ull << 31) : 0) | ((u64)src << 32);
-		p[5] = 0;
-		if (t[i].attr & SIF_DMA_INT_O)
+		for (k = 0; k < copy * 2; k++)
+			p[4 + k] = ((const u64 *)(src | 0x80000000))[k];
+		p += 4 + copy * 2;
+		/* REF (REFE on the last): the rest, straight from the caller */
+		if (rest) {
+			p[0] = (u64)rest | ((u64)(last ? 0 : 3) << 28) | irq |
+			       ((u64)(src + copy * 16) << 32);
+			p[1] = 0;
+			p += 2;
+		}
+		if (irq)
 			chcr |= 0x80;                /* TIE */
 	}
 	__asm__ volatile("sync.l");
