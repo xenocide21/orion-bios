@@ -8,6 +8,7 @@
 #include <sifdma.h>
 #include <fileio.h>
 #include <loadfile.h>
+#include <iopcontrol.h>
 #include <libmc.h>
 #include <libpad.h>
 #include "card.h"
@@ -85,10 +86,18 @@ unsigned int card_buttons(void)
 /* before starting a program: the controller driver DMAs into our memory */
 void card_shutdown(void)
 {
+	/* Leave the IOP clean for the disc, as the original loader does:
+	 * reboot it instead of closing each driver. The pad driver keeps
+	 * sending pad data into this program's memory (which the game is about
+	 * to be loaded over) until it is stopped, and its close call can wait
+	 * forever on PCSX2. */
 	if (pad_ok) {
-		padPortClose(0, 0);
-		padEnd();
 		pad_ok = 0;
+		while (!SifIopReset("", 0))
+			;
+		while (!SifIopSync())
+			;
+		printf("# OSDSYS: IOP rebooted for the disc\n");
 	}
 }
 

@@ -51,7 +51,7 @@ video mode change (SetGsCrt), interrupt and DMA handler install or removal,
 kernel patch, and the first call to any syscall it does not implement
 (with the caller's address); an EE exception it cannot handle prints the
 registers. `# OSDSYS:` lines follow the boot screen and memory cards.
-On the IOP side, `# secrman: memory card N auth ok/FAILED` reports each
+On the IOP side, `# secrman: card N auth ok/FAILED` reports each
 memory card authentication (games' own card drivers go through it too) with
 the last step it reached, and `# sifrpc: EE wants RPC server 0x...` names a
 server the EE tried to reach before any module registered it. A few of these

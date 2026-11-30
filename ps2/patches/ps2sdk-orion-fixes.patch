@@ -114,7 +114,7 @@ index 5d299a9..9c33bd3 100644
      }
  
 diff --git a/iop/security/secrman/src/secrman.c b/iop/security/secrman/src/secrman.c
-index d895a8c..0fa0b6e 100644
+index d895a8c..a6f90f2 100644
 --- a/iop/security/secrman/src/secrman.c
 +++ b/iop/security/secrman/src/secrman.c
 @@ -31,6 +31,14 @@ int IsDEX;
@@ -123,7 +123,7 @@ index d895a8c..0fa0b6e 100644
  
 +/* Orion: remember the last step each card authentication reached, so the
 + * log can say where it stopped (the step messages are compiled out). */
-+static const char *secr_last = "start\n";
++static const char *secr_last = "start";
 +#ifndef DEBUG
 +#undef _printf
 +#define _printf(fmt, ...) (secr_last = (fmt))
@@ -132,7 +132,7 @@ index d895a8c..0fa0b6e 100644
  #if 0
  static void _printf(const char *format, ...);
  #endif
-@@ -562,7 +570,26 @@ void SecrSetMcDevIDHandler(McDevIDHandler_t handler)
+@@ -562,7 +570,32 @@ void SecrSetMcDevIDHandler(McDevIDHandler_t handler)
  
  // 0x000000a4 - export #06
  // This is the most badass function in the whole file. Not only was it difficult to see whether I got all the pointers right, it invokes many functions, making it a difficult one to debug. I tried to make the buffer names the same as within the FMCB PS3MCA bundle's Card_Authentificate() function.
@@ -141,17 +141,23 @@ index d895a8c..0fa0b6e 100644
 +{
 +    static int last[2][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}};
 +    static int fails;
-+    int r;
++    char step[24];
++    int r, ok, i;
 +
-+    secr_last = "start\n";
++    secr_last = "start";
 +    r = SecrAuthCard_(port, slot, cnum);
-+    if (last[port & 1][slot & 3] != r || (r == 0 && fails < 4)) {
-+        /* mcman numbers the card ports 2 and 3; the step text ends in \n */
-+        printf("# secrman: memory card %d auth %s, last step: %s", (port & 1) + 1, r ? "ok" : "FAILED", secr_last);
-+        if (r == 0)
++    ok = r != 0;
++    if (last[port & 1][slot & 3] != ok || (!ok && fails < 4)) {
++        /* mcman numbers the card ports 2 and 3; drop the step's own newline */
++        for (i = 0; i < (int)sizeof(step) - 1 && secr_last[i] && secr_last[i] != '\n'; i++)
++            step[i] = secr_last[i];
++        step[i] = 0;
++        /* IOP printf output is cut into 64-byte pieces on PCSX2; keep it short */
++        printf("# secrman: card %d auth %s, step %s\n", (port & 1) + 1, ok ? "ok" : "FAILED", step);
++        if (!ok)
 +            fails++;
 +    }
-+    last[port & 1][slot & 3] = r;
++    last[port & 1][slot & 3] = ok;
 +    return r;
 +}
 +
