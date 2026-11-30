@@ -22,7 +22,8 @@ ${EE}gcc $CF $INC -Wl,--no-warn-rwx-segments -Wl,-z,max-page-size=16 -T test.ld 
 	cdobj/*.o ../../ee/lib/libps2sdk-ee.a -lgcc -o testprog.elf
 make -s -C ../ioprp PS2SDKSRC=$S >/dev/null
 ( cd ../ioprp && rm -rf img && mkdir img && cp irx/ortest.irx img/ORTEST && (cat ../../iop/IOPBTCONF; echo ORTEST) > img/IOPBTCONF \
-  && rm -f IOPRP.IMG && cd img && ${ROMIMG:-$S/tools/romimg/bin/romimg} -c ../IOPRP.IMG IOPBTCONF ORTEST >/dev/null )
+  && head -c 131072 /dev/zero > img/PADDING \
+  && rm -f IOPRP.IMG && cd img && ${ROMIMG:-$S/tools/romimg/bin/romimg} -c ../IOPRP.IMG IOPBTCONF ORTEST PADDING >/dev/null )
 # any small IOP module will do for the "load a module from the disc" check
 make -s -C $S/iop/cdvd/cdvdstm PS2SDKSRC=$S >/dev/null
 python3 ../../tools/mkps2iso.py orion-testdisc.iso ORIONTEST SYSTEM.CNF testprog.elf=ORTS_000.01 ../ioprp/IOPRP.IMG=MODULES/IOPRP.IMG \

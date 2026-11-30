@@ -216,6 +216,20 @@ static u32 parse_hex(const char **pp, const char *end)
 	return v;
 }
 
+static int updater_skip(const char *l, int len)
+{
+	static const char *const skip[] = { "SIFMAN", "SIFCMD", "SIFINIT", "REBOOT", "LOADFILE",
+	                                    "CDVDFSV", "FILEIO", "SECRMAN", "EESYNC", 0 };
+	int i, j;
+	for (i = 0; skip[i]; i++) {
+		for (j = 0; j < len && skip[i][j] && skip[i][j] == l[j]; j++)
+			;
+		if (j == len && !skip[i][j])
+			return 1;
+	}
+	return 0;
+}
+
 void __attribute__((noreturn)) iopboot_main(u32 mem_mb, u32 boot_mode, const char *command)
 {
 	u32 size, start = 0x800;
@@ -241,6 +255,15 @@ void __attribute__((noreturn)) iopboot_main(u32 mem_mb, u32 boot_mode, const cha
 			start = parse_hex(&l, l + len - 1);
 			continue;
 		}
+		/* An update reboot ("rom0:UDNL <image>") only has to read the
+		 * image and reboot again with it, so leave out everything that
+		 * talks to the EE: a game that restarts its CD library straight
+		 * after asking for the reboot would otherwise be answered by this
+		 * short-lived IOP (its CD driver re-initialised in the middle of
+		 * UDNL's read, or its reply lost in the second reboot). The EE
+		 * keeps retrying until the final IOP is up, as with the original. */
+		if (boot_mode == 2 && updater_skip(l, len))
+			continue;
 		if (n < MAX_MODULES) {
 			const void *m = rom_find(l, len > 10 ? 10 : len, 0);
 			if (!m)

@@ -1,30 +1,5 @@
-diff --git a/iop/cdvd/cdvdfsv/src/cdvdfsv.c b/iop/cdvd/cdvdfsv/src/cdvdfsv.c
-index a291316..29b411f 100644
---- a/iop/cdvd/cdvdfsv/src/cdvdfsv.c
-+++ b/iop/cdvd/cdvdfsv/src/cdvdfsv.c
-@@ -339,7 +339,19 @@ static void *cbrpc_rpc1_cdinit(int fno, void *buffer, int length)
- 	(void)length;
- 
- 	VERBOSE_PRINTF(1, "sceCdInit call\n");
--	sceCdInit(((const cdvdfsv_rpc1_inpacket_t *)buffer)->m_mode);
-+	/* Orion: take the file-system lock, as the other EE commands do. The
-+	 * EE can call this while an IOP thread is in the middle of a file read
-+	 * (a game rebooting the IOP binds as soon as this server is up, while
-+	 * UDNL is still reading the module image); re-initialising the drive
-+	 * under that read left it busy forever. */
-+	{
-+		int lock = 255;
-+
-+		sceCdSC(0xFFFFFFF6, &lock);
-+		sceCdInit(((const cdvdfsv_rpc1_inpacket_t *)buffer)->m_mode);
-+		lock = 0;
-+		sceCdSC(0xFFFFFFF6, &lock);
-+	}
- 	g_cdvdfsv_spinctl = -1;
- 	g_cdvdfsv_initres.m_debug_mode = g_verbose_level ? 254 : 0;
- 	g_cdvdfsv_initres.m_cdvdfsv_ver = (u16)_irx_id.v;
 diff --git a/iop/cdvd/cdvdman/src/cdvdman.c b/iop/cdvd/cdvdman/src/cdvdman.c
-index b3fb46d..2b292bb 100644
+index b3fb46d..4f31e73 100644
 --- a/iop/cdvd/cdvdman/src/cdvdman.c
 +++ b/iop/cdvd/cdvdman/src/cdvdman.c
 @@ -2690,31 +2690,37 @@ static int CdSearchFileInner(cdvdman_filetbl_entry_t *fp, const char *name, int
@@ -88,7 +63,20 @@ index b3fb46d..2b292bb 100644
  		{
  			return size;
  		}
-@@ -5158,20 +5165,19 @@ static void cdvdman_write_scmd(cdvdman_internal_struct_t *s)
+@@ -4880,6 +4887,12 @@ int sceCdInit(int mode)
+ 	}
+ 	else
+ 	{
++		/* Orion: let a command already running finish first. The EE can
++		 * ask for this (through CDVDFSV) while an IOP thread's read is in
++		 * flight, e.g. while UDNL reads a game's module image after an
++		 * update reboot; re-initialising under that read left the drive
++		 * busy until the read timed out. */
++		sceCdSync(0);
+ 		VERBOSE_PRINTF(1, "Cdvdman Init\n");
+ 		g_cdvdman_istruct.m_read2_flag = 0;
+ 		g_cdvdman_istruct.m_dec_shift = 0;
+@@ -5158,20 +5171,19 @@ static void cdvdman_write_scmd(cdvdman_internal_struct_t *s)
  				}
  			}
  		}
@@ -115,7 +103,7 @@ index b3fb46d..2b292bb 100644
  		rdcnt = j;
  		if ( (!overflowcond && j >= (u8)s->m_rdlen) || s->m_rdlen == 16 )
  		{
-@@ -5580,7 +5586,8 @@ static int intrh_dma_3(void *userdata)
+@@ -5580,7 +5592,8 @@ static int intrh_dma_3(void *userdata)
  		s->m_dma3_param.m_dma3_msectors,
  		s->m_cdvdman_dma3sec,
  		&g_cdvdman_istruct);

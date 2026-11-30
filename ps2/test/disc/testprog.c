@@ -128,6 +128,15 @@ int main(int argc, char **argv)
 	/* What games do: reboot the IOP into their own module image */
 	while (!SifIopReset("rom0:UDNL cdrom0:\\MODULES\\IOPRP.IMG;1", 0))
 		;
+	/* Some games start the CD library again straight away, without waiting
+	 * for the IOP: that reaches the CD driver while UDNL is still reading
+	 * the image (padded to 128 KB, so the read takes a while). */
+	{
+		extern int sceCdInit(int mode);
+		extern int sceCdMmode(int media);
+		printf("# TESTDISC: sceCdInit during reboot %d\n", sceCdInit(0));
+		printf("# TESTDISC: sceCdMmode %d\n", sceCdMmode(2));     /* DVD, as games do */
+	}
 	while (!SifIopSync())
 		;
 	printf("# TESTDISC: IOPRP reboot done\n");

@@ -33,6 +33,10 @@ drive. It holds no Sony code.
   patch: SetAlarm at 0xFC-0xFF, the TIM3 handler slot 0x12C and the
   user-mode callback return through syscall 8).
 - Runs on PCSX2 2.x (tested on 2.8.2) as well as the LRPS2 test core.
+- Update reboots (`rom0:UDNL <image>`) boot only what UDNL needs to read the
+  image: the modules that talk to the EE (SIF, CDVDFSV, LOADFILE, FILEIO,
+  ...) wait for the final boot, so a game that calls the CD library again
+  right after asking for the reboot waits for the real IOP, as on hardware.
 - Kernel behaviour checked against two open references, Play! (an
   emulator with its own high-level PS2 kernel, BSD licence) and fps2bios
   (a study of the original kernel): removing an interrupt or DMA handler
@@ -133,10 +137,9 @@ boot before, and a few of them had bugs that only show up then:
 - LOADCORE: the boot stack it reserves now has 16 KB of room below the
   deepest point at reservation time (was 2 KB); an update reboot runs UDNL
   from that stack.
-- CDVDFSV: the EE's sceCdInit re-initialised the drive without the
-  file-system lock the other EE commands take. A game rebooting the IOP
-  into its own module image can call it while UDNL is still reading that
-  image, and the drive was left busy forever ("Read Time Out").
+- CDVDMAN: sceCdInit waits for a command already running before it
+  re-initialises the drive (it used to do it under a read in flight, and
+  the drive stayed busy until the 15 s "Read Time Out").
 - LOADFILE: when a program segment started inside data already read into
   the other half of its double buffer, it sent the wrong memory to the EE
   (programs with a small first segment loaded as garbage).
