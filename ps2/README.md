@@ -56,7 +56,8 @@ memory card authentication (games' own card drivers go through it too) with
 the last step it reached, and `# sifrpc: EE wants RPC server 0x...` names a
 server the EE tried to reach before any module registered it. A few of these
 at start-up are normal; one that is the last line before a hang points at a
-module the game is waiting for.
+module the game is waiting for. `# threadman: thread ... has bad saved
+registers` means a thread record was overwritten; the IOP stops there.
 
 Homebrew ELFs can be wrapped into a test disc with
 `tools/elf2iso.sh program.elf out.iso`.
@@ -124,6 +125,14 @@ boot before, and a few of them had bugs that only show up then:
   timers that had been set up (inverted check), 32-bit compare values
   skipped timer 3, StopHardTimer and SetOverflowHandler left interrupts
   disabled, and FreeHardTimer reset the timer only while it still had users.
+- THREADMAN: SetEventFlag, when it woke exactly one waiting thread,
+  started whatever its loop variable pointed at afterwards rather than that
+  thread; once the loop had run to the end that was the event flag itself,
+  run as a thread. This crashed the IOP whenever a module was loaded from
+  the disc (a thread waiting on a CD driver event, set by another thread).
+- LOADCORE: the boot stack it reserves now has 16 KB of room below the
+  deepest point at reservation time (was 2 KB); an update reboot runs UDNL
+  from that stack.
 - CDVDFSV: the EE's sceCdInit re-initialised the drive without the
   file-system lock the other EE commands take. A game rebooting the IOP
   into its own module image can call it while UDNL is still reading that

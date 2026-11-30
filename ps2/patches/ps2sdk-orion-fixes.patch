@@ -222,7 +222,7 @@ index 9eb81d4..a85cf02 100644
  #ifndef BUILDING_INTRMANP
  		dmac2_enable_set(p_intrman_internals, 2);
 diff --git a/iop/system/loadcore/src/loadcore.c b/iop/system/loadcore/src/loadcore.c
-index 4a2c22d..a36aceb 100644
+index 4a2c22d..76f1986 100644
 --- a/iop/system/loadcore/src/loadcore.c
 +++ b/iop/system/loadcore/src/loadcore.c
 @@ -358,14 +358,6 @@ void loadcore_init(boot_params *in_params)
@@ -240,15 +240,21 @@ index 4a2c22d..a36aceb 100644
  	if ( params.command )
  	{
  		char *stack_command;
-@@ -392,6 +384,18 @@ void loadcore_init(boot_params *in_params)
+@@ -392,6 +384,24 @@ void loadcore_init(boot_params *in_params)
  	}
  	stack_reboot_handlers = __builtin_alloca(params.NumModules * (sizeof(u32) * 2));
  	reboot_handlers = stack_reboot_handlers;
 +	/* Reserve this stack, including the copies just made on it (the reboot
 +	 * command line and module list) and room below for the calls that
-+	 * follow, before free memory is filled below. */
++	 * follow, before free memory is filled below. The room must cover the
++	 * deepest of them: the post-boot callbacks run here, and an update
++	 * reboot runs UDNL from one of them, which opens and reads the module
++	 * image several calls down and gets switched out (its saved registers
++	 * go below that) while the read runs. With only 2 KB, UDNL's own image
++	 * buffer, allocated just below, overlapped that and the image data
++	 * landed on the saved registers ("jump to 0x04400160"). */
 +	{
-+		unsigned int stack_base = ((unsigned int)stack_reboot_handlers - 0x800) & 0x1FFFFF00;
++		unsigned int stack_base = ((unsigned int)stack_reboot_handlers - 0x4000) & 0x1FFFFF00;
 +		(void)frame_pointer_curfunc;
 +		if ( stack_base < QueryMemSize() )
 +		{
@@ -259,7 +265,7 @@ index 4a2c22d..a36aceb 100644
  
  	for ( i = (unsigned int)QueryBlockTopAddress(0); i != 0xFFFFFFFF;
  				i = (unsigned int)QueryBlockTopAddress(&blocksize_mask_1[blocksize_mask_2]) )
-@@ -431,8 +435,10 @@ void loadcore_init(boot_params *in_params)
+@@ -431,8 +441,10 @@ void loadcore_init(boot_params *in_params)
  						iop_init_entry_t next;
  
  						next.callback = (void *)*stack_reboot_handlers;
@@ -271,7 +277,7 @@ index 4a2c22d..a36aceb 100644
  						SetGP((void *)reboot_handler_ptr[1]);
  						((BootupCallback_t)(*reboot_handler_ptr & (~3)))(&next, 1);
  					}
-@@ -542,7 +548,8 @@ void RegisterBootMode(iop_bootmode_t *b)
+@@ -542,7 +554,8 @@ void RegisterBootMode(iop_bootmode_t *b)
  		bootmode_dst[effective_len] = 0;
  #pragma GCC diagnostic push
  #pragma GCC diagnostic ignored "-Warray-bounds"
@@ -281,7 +287,7 @@ index 4a2c22d..a36aceb 100644
  #pragma GCC diagnostic pop
  	}
  }
-@@ -806,7 +813,7 @@ int LinkLibraryEntries(void *addr, int size)
+@@ -806,7 +819,7 @@ int LinkLibraryEntries(void *addr, int size)
  	{
  		struct irx_import_table *importtmp1;
  
@@ -290,7 +296,7 @@ index 4a2c22d..a36aceb 100644
  		if ( importtmp1->magic == 0x41E00000 && CheckCallerStub(importtmp1) && (importtmp1->mode & 7) == 0 )
  		{
  			if ( aLinkLibEntries(importtmp1) )
-@@ -1056,7 +1063,8 @@ static int aUnLinkLibEntries(struct irx_import_table *a1, const struct irx_impor
+@@ -1056,7 +1069,8 @@ static int aUnLinkLibEntries(struct irx_import_table *a1, const struct irx_impor
  static void lc_memset32(int *b, int c, int len)
  {
  	int i;
@@ -423,6 +429,67 @@ index 7a1327a..ffb35dc 100644
  		{
  			alloclist->m_next =
  				(sysmem_alloc_table_t *)allocSysMemory_internal(ALLOC_FIRST, sizeof(sysmem_alloc_table_t), NULL);
+diff --git a/iop/system/threadman/src/thcommon.c b/iop/system/threadman/src/thcommon.c
+index 3de49b1..d6980f2 100644
+--- a/iop/system/threadman/src/thcommon.c
++++ b/iop/system/threadman/src/thcommon.c
+@@ -444,6 +444,19 @@ static struct regctx *new_context_cb(struct regctx *ctx)
+                     thctx.run_next->tag.id);
+     }
+ 
++    /* Orion: a thread about to run must have its saved registers in RAM,
++     * word aligned; anything else means its thread record was overwritten.
++     * Say which thread and stop here instead of jumping into garbage. */
++    if (((u32)thctx.run_next->saved_regs & 3) || (u32)thctx.run_next->saved_regs < 0x800
++        || ((u32)thctx.run_next->saved_regs & 0x1FFFFFFF) >= 0x200000) {
++        Kprintf("# threadman: thread %x (id %d, entry %x, stack %x+%x) has bad saved registers %x\n",
++                (unsigned int)(uiptr)thctx.run_next, thctx.run_next->tag.id, (unsigned int)(uiptr)thctx.run_next->entry,
++                (unsigned int)(uiptr)thctx.run_next->stack_top, (unsigned int)thctx.run_next->stack_size,
++                (unsigned int)(uiptr)thctx.run_next->saved_regs);
++        for (;;)
++            ;
++    }
++
+     // some sort of debug display?
+     if (thctx.debug_flags & 0x20) {
+         _sw(~(1 << ((thctx.run_next->tag.id - 1) & 7)), 0xbf802070);
+diff --git a/iop/system/threadman/src/thevent.c b/iop/system/threadman/src/thevent.c
+index f2c7f85..e83c610 100644
+--- a/iop/system/threadman/src/thevent.c
++++ b/iop/system/threadman/src/thevent.c
+@@ -85,7 +85,7 @@ int DeleteEventFlag(int ef)
+ int SetEventFlag(int ef, u32 bits)
+ {
+     struct event_flag *evt;
+-    struct thread *thread = NULL;
++    struct thread *thread = NULL, *woken = NULL;
+     int state, num_wakeups;
+     u32 shared_bits, *resbits;
+ 
+@@ -132,6 +132,7 @@ int SetEventFlag(int ef, u32 bits)
+             }
+ 
+             num_wakeups++;
++            woken = thread;
+ 
+             evt->event.waiter_count--;
+             list_remove(&thread->queue);
+@@ -140,9 +141,13 @@ int SetEventFlag(int ef, u32 bits)
+         }
+     }
+ 
++    /* Orion: start the thread that was woken. The loop variable no longer
++     * points at it once the loop has gone on (to the list head itself when
++     * it ran to the end), and starting that ran the event flag's own memory
++     * as a thread: the IOP crash when a module was loaded from the disc. */
+     if (num_wakeups == 1) {
+-        readyq_remove(thread, thread->priority);
+-        return thread_start(thread, state);
++        readyq_remove(woken, woken->priority);
++        return thread_start(woken, state);
+     }
+ 
+     if ((int)num_wakeups > (int)0) {
 diff --git a/iop/system/timrman/src/timrman.c b/iop/system/timrman/src/timrman.c
 index 132f97f..dc940c2 100644
 --- a/iop/system/timrman/src/timrman.c

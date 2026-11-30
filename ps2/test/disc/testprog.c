@@ -132,6 +132,64 @@ int main(int argc, char **argv)
 		;
 	printf("# TESTDISC: IOPRP reboot done\n");
 	sceSifInitRpc(0);
+	/* Reading a disc file the way the IOP's module loader does (seeks, then
+	 * many small reads) must give the same bytes as one big read. */
+	{
+		static unsigned char a[32768], b[32768];
+		int fd = fioOpen("cdrom0:\\MODULES\\CDVDSTM.IRX;1", 1), n, i, bad = -1, small = 0;
+		n = fd >= 0 ? fioLseek(fd, 0, 2) : -1;
+		if (n > (int)sizeof(a))
+			n = sizeof(a);
+		if (fd >= 0) {
+			fioLseek(fd, 0, 0);
+			fioRead(fd, a, n);
+			fioLseek(fd, 0, 0);
+			for (i = 0; i + 8 <= n; i += 8)
+				small += fioRead(fd, b + i, 8);
+			/* then seeks around the file, the way section headers and
+			 * relocations are read */
+			{
+				unsigned int r = 12345, off, len, k;
+				for (k = 0; k < 200 && bad < 0; k++) {
+					r = r * 1103515245u + 12345u;
+					off = (r >> 8) % n;
+					len = 1 + ((r >> 20) % 3000);
+					if (off + len > (unsigned)n)
+						len = n - off;
+					fioLseek(fd, off, 0);
+					if (fioRead(fd, b, len) != (int)len) {
+						bad = 100000 + k;
+						break;
+					}
+					for (i = 0; i < (int)len; i++)
+						if (b[i] != a[off + i]) {
+							bad = 200000 + k;
+							printf("# TESTDISC: seek read %u+%u wrong at %d\n", off, len, i);
+							break;
+						}
+				}
+				fioLseek(fd, 0, 0);
+				for (i = 0; i + 8 <= n; i += 8)
+					fioRead(fd, b + i, 8);
+			}
+			for (i = 0; i + 8 <= n && bad < 0; i++)
+				if (a[i] != b[i]) {
+					bad = i;
+					break;
+				}
+			fioClose(fd);
+		}
+		{
+			unsigned int sum = 0;
+			for (i = 0; i < n; i++)
+				sum = sum * 31 + a[i];
+			printf("# TESTDISC: disc file %d bytes, sum %08x, 8-byte reads %d, first difference %d\n", n, sum, small, bad);
+		}
+	}
+	/* and what they do next: load modules from the disc */
+	SifLoadFileInit();
+	printf("# TESTDISC: disc module %d\n", SifLoadModule("cdrom0:\\MODULES\\CDVDSTM.IRX;1", 0, 0));
+	SifLoadFileExit();
 	SetGsCrt(1, 2, 0);
 	*(volatile u64x *)0xB2000000 = 0xFF25;
 	*(volatile u64x *)0xB2000070 = 10ull << 9;
