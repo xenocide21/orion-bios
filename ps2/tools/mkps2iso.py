@@ -2,7 +2,8 @@
 """Build a minimal PS2 DVD image (.iso, 2048-byte sectors) from loose files.
 
 usage: mkps2iso.py OUT.iso VOLUME_ID FILE[=ISO_NAME] ...
-Files go in the root directory (ISO9660 level 1 names). The root directory
+Files go in the root directory (ISO9660 level 1 names), or one directory
+down when ISO_NAME is DIR/NAME (games keep their modules in a MODULES folder). The root directory
 is given 64 KB: PCSX2 tells a CD image from a DVD image by the bytes of the
 root directory's size field, and this size reads as a DVD.
 """
@@ -34,17 +35,35 @@ def main():
     PT_LBA = 257        # PS2 DVDs keep the path table here; the IOP's CD/DVD driver relies on it
     root_lba = PT_LBA + 2
     lba = root_lba + ROOT_SIZE // 2048
+    subdirs = sorted({n.split('/')[0] for n, _ in files if '/' in n})
+    sub_lba = {}
+    for d in subdirs:                       # one sector each
+        sub_lba[d] = lba; lba += 1
     placed = []
     for name, data in files:
         placed.append((name, data, lba))
         lba += max(1, (len(data) + 2047) // 2048)
     total = lba + 16
     root = dirrec(root_lba, ROOT_SIZE, b'\x00', True) + dirrec(root_lba, ROOT_SIZE, b'\x01', True)
-    for name, data, flba in placed:
-        root += dirrec(flba, len(data), name, False)
+    entries = [(d, 2048, sub_lba[d], True) for d in subdirs]
+    entries += [(n, len(data), flba, False) for n, data, flba in placed if '/' not in n]
+    for name, size, flba, isdir in sorted(entries):
+        root += dirrec(flba, size, name, isdir)
     assert len(root) <= 2048
-    pt_l = bytes([1, 0]) + struct.pack('<I', root_lba) + struct.pack('<H', 1) + b'\x00\x00'
-    pt_m = bytes([1, 0]) + struct.pack('>I', root_lba) + struct.pack('>H', 1) + b'\x00\x00'
+    subrec = {}
+    for d in subdirs:
+        r = dirrec(sub_lba[d], 2048, b'\x00', True) + dirrec(root_lba, ROOT_SIZE, b'\x01', True)
+        for n, data, flba in placed:
+            if n.startswith(d + '/'):
+                r += dirrec(flba, len(data), n.split('/', 1)[1], False)
+        assert len(r) <= 2048
+        subrec[d] = r
+    def ptrec(lba_, name, parent, big):
+        n = name.encode() if isinstance(name, str) else name
+        r = bytes([len(n), 0]) + struct.pack('>I' if big else '<I', lba_) + struct.pack('>H' if big else '<H', parent) + n
+        return r + (b'\x00' if len(n) & 1 else b'')
+    pt_l = ptrec(root_lba, b'\x00', 1, False) + b''.join(ptrec(sub_lba[d], d, 1, False) for d in subdirs)
+    pt_m = ptrec(root_lba, b'\x00', 1, True) + b''.join(ptrec(sub_lba[d], d, 1, True) for d in subdirs)
     pvd = bytearray(2048)
     pvd[0:8] = b'\x01CD001\x01\x00'
     pvd[8:40] = b'PLAYSTATION'.ljust(32)
@@ -67,6 +86,8 @@ def main():
         f.write(sec(bytes(pvd))); f.write(sec(b'\xffCD001\x01'))
         f.write(b'\x00' * 2048 * (PT_LBA - 18))
         f.write(sec(pt_l)); f.write(sec(pt_m)); f.write(root.ljust(ROOT_SIZE, b'\x00'))
+        for d in subdirs:
+            f.write(sec(subrec[d]))
         for name, data, flba in placed:
             n = max(1, (len(data) + 2047) // 2048)
             f.write(data.ljust(n * 2048, b'\x00'))

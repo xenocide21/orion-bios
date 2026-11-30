@@ -10,9 +10,17 @@ python3 -c "import struct,sys; sys.stdout.buffer.write(b''.join(struct.pack('<I'
 # srcfile.bin / eenull.bin: ps2sdk's alarm kernel patch (ee/kernel/src/srcfile,
 # eenull; AFL 2.0), prebuilt here because they need ps2sdk's EE build.
 INC="-I../../ee/lib/shim -I$S/ee/kernel/include -I$S/common/include"
+# the few pieces of ps2sdk's EE CD library the test uses (sceCdInit, sceCdMmode)
+rm -rf cdobj && mkdir -p cdobj/stub/sys && touch cdobj/stub/time.h cdobj/stub/sys/_tz_structs.h cdobj/stub/osd_config.h
+CDI="$INC -Icdobj/stub -I$S/ee/rpc/cdvd/include -I$S/ee/rpc/cdvd/src"
+for F in _libcdvd_internals sceCdInit _CdSemaInit _CdSemaExit; do
+	${EE}gcc $CF $CDI -DF_$F -c $S/ee/rpc/cdvd/src/libcdvd.c -o cdobj/l_$F.o; done
+${EE}gcc $CF $CDI -DF__ncmd_internals -c $S/ee/rpc/cdvd/src/ncmd.c -o cdobj/n_int.o
+for F in _scmd_internals _CdSyncS _CdCheckSCmd sceCdMmode; do
+	${EE}gcc $CF $CDI -DF_$F -c $S/ee/rpc/cdvd/src/scmd.c -o cdobj/s_$F.o; done
 ${EE}gcc $CF $INC -Wl,--no-warn-rwx-segments -Wl,-z,max-page-size=16 -T test.ld start.S testprog.c \
-	../../ee/lib/libps2sdk-ee.a -lgcc -o testprog.elf
+	cdobj/*.o ../../ee/lib/libps2sdk-ee.a -lgcc -o testprog.elf
 make -s -C ../ioprp PS2SDKSRC=$S >/dev/null
 ( cd ../ioprp && rm -rf img && mkdir img && cp irx/ortest.irx img/ORTEST && (cat ../../iop/IOPBTCONF; echo ORTEST) > img/IOPBTCONF \
   && rm -f IOPRP.IMG && cd img && ${ROMIMG:-$S/tools/romimg/bin/romimg} -c ../IOPRP.IMG IOPBTCONF ORTEST >/dev/null )
-python3 ../../tools/mkps2iso.py orion-testdisc.iso ORIONTEST SYSTEM.CNF testprog.elf=ORTS_000.01 ../ioprp/IOPRP.IMG=IOPRP.IMG
+python3 ../../tools/mkps2iso.py orion-testdisc.iso ORIONTEST SYSTEM.CNF testprog.elf=ORTS_000.01 ../ioprp/IOPRP.IMG=MODULES/IOPRP.IMG

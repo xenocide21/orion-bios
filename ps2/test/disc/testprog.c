@@ -117,8 +117,16 @@ int main(int argc, char **argv)
 	printf("# TESTDISC: MCSERV %d\n", SifLoadModule("rom0:MCSERV", 0, 0));
 	SifLoadFileExit();
 
+	/* Games start the CD library before rebooting: the IOP's CD driver then
+	 * runs its exit sequence (it reads sectors 17-64) during the reboot. */
+	{
+		extern int sceCdInit(int mode);
+		extern int sceCdMmode(int media);
+		printf("# TESTDISC: sceCdInit %d\n", sceCdInit(0));
+		printf("# TESTDISC: sceCdMmode %d\n", sceCdMmode(2));
+	}
 	/* What games do: reboot the IOP into their own module image */
-	while (!SifIopReset("rom0:UDNL cdrom0:\\IOPRP.IMG;1", 0))
+	while (!SifIopReset("rom0:UDNL cdrom0:\\MODULES\\IOPRP.IMG;1", 0))
 		;
 	while (!SifIopSync())
 		;
