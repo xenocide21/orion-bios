@@ -1,5 +1,7 @@
 #!/bin/sh
-# Builds the Orion PS2 BIOS: out/orion-ps2.bin
+# Builds the Orion PS2 BIOS: orion-ps2-bios.bin
+# With ORION_DEBUG=1 it also writes orion-ps2-bios-debug.bin, whose INTRMAN
+# prints an "IOP heartbeat" line every 5 seconds (see README.md).
 # Needs the ps2dev toolchains (mips64r5900el-ps2-elf-*, mipsel-none-elf-*)
 # on PATH, Python 3 with numpy and Pillow, and the Montserrat font.
 set -e
@@ -52,3 +54,13 @@ python3 mkrom.py out/orion-ps2-bios.bin RESET=reset/reset.bin ROMVER=out/romver.
 	KERNEL=out/kernel.bin EELOAD=out/eeload.elf OSDSYS=out/osdsys.elf \
 	IOPBOOT=iop/iopboot/iopboot.bin IOPBTCONF=iop/IOPBTCONF $IOPMODS
 cp out/orion-ps2-bios.bin orion-ps2-bios.bin
+
+if [ "${ORION_DEBUG:-0}" != 0 ]; then
+	make -s -C "$PS2SDKSRC/iop/system/intrman" ORION_WATCHDOG=1 \
+		IOP_OBJS_DIR=obj-watchdog/ IOP_BIN_DIR=irx-watchdog/ >/dev/null
+	cp "$PS2SDKSRC/iop/system/intrman/irx-watchdog/intrman.irx" out/iop/INTRMAN-WATCHDOG
+	python3 mkrom.py orion-ps2-bios-debug.bin RESET=reset/reset.bin ROMVER=out/romver.txt \
+		KERNEL=out/kernel.bin EELOAD=out/eeload.elf OSDSYS=out/osdsys.elf \
+		IOPBOOT=iop/iopboot/iopboot.bin IOPBTCONF=iop/IOPBTCONF \
+		$(echo $IOPMODS | sed 's|INTRMAN=out/iop/INTRMAN|INTRMAN=out/iop/INTRMAN-WATCHDOG|') >/dev/null
+fi

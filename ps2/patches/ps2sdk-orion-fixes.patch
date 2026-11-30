@@ -244,11 +244,112 @@ index dfa09e3..16e01f4 100644
  				RomdirStart += 1 )
  	{
  		cur_addr_aligned += ((RomdirStart->size) + 15) & 0xFFFFFFF0;
+diff --git a/iop/system/intrman/Makefile b/iop/system/intrman/Makefile
+index 1c4de61..3048c06 100644
+--- a/iop/system/intrman/Makefile
++++ b/iop/system/intrman/Makefile
+@@ -11,9 +11,13 @@ INTRMAN_PS1 ?= 0
+ 
+ IOP_BIN ?= intrman.irx
+ 
++# Orion debug builds: vblank heartbeat that reports where the IOP is
++ORION_WATCHDOG ?= 0
++
+ IOP_IMPORT_INCS += \
+ 	system/excepman \
+-	system/loadcore
++	system/loadcore \
++	system/sysmem
+ 
+ IOP_OBJS = exports.o intrman.o imports.o
+ 
+@@ -21,6 +25,10 @@ ifneq (x$(INTRMAN_PS1),x0)
+ IOP_CFLAGS += -DBUILDING_INTRMANP
+ endif
+ 
++ifneq (x$(ORION_WATCHDOG),x0)
++IOP_CFLAGS += -DORION_WATCHDOG
++endif
++
+ include $(PS2SDKSRC)/Defs.make
+ include $(PS2SDKSRC)/iop/Rules.bin.make
+ include $(PS2SDKSRC)/iop/Rules.make
+diff --git a/iop/system/intrman/src/imports.lst b/iop/system/intrman/src/imports.lst
+index 1c595d2..018ba2d 100644
+--- a/iop/system/intrman/src/imports.lst
++++ b/iop/system/intrman/src/imports.lst
+@@ -1,9 +1,18 @@
+ 
+ loadcore_IMPORTS_start
+ I_RegisterLibraryEntries
++#ifdef ORION_WATCHDOG
++I_SearchModuleCBByAddr
++#endif
+ loadcore_IMPORTS_end
+ 
+ excepman_IMPORTS_start
+ I_RegisterExceptionHandler
+ I_RegisterPriorityExceptionHandler
+ excepman_IMPORTS_end
++
++#ifdef ORION_WATCHDOG
++sysmem_IMPORTS_start
++I_Kprintf
++sysmem_IMPORTS_end
++#endif
 diff --git a/iop/system/intrman/src/intrman.c b/iop/system/intrman/src/intrman.c
-index 9eb81d4..a85cf02 100644
+index 9eb81d4..5070b9d 100644
 --- a/iop/system/intrman/src/intrman.c
 +++ b/iop/system/intrman/src/intrman.c
-@@ -578,7 +578,7 @@ int dma_interrupt_handler(void *userdata)
+@@ -112,8 +112,47 @@ intrman_internals_t *GetIntrmanInternalData(void)
+ 	return &intrman_internals;
+ }
+ 
++#ifdef ORION_WATCHDOG
++/* Orion debug builds: a heartbeat from the vblank interrupt. Every 300
++ * vblanks (5 s) it prints where the IOP was interrupted (EPC) and in which
++ * module, so a hang that is not a crash shows up as the same place over and
++ * over (or as the idle loop when every thread is waiting). */
++static int (*wd_handler)(void *arg);
++static void *wd_arg;
++static int wd_count;
++
++static int wd_vblank(void *unused)
++{
++	u32 epc;
++	(void)unused;
++	__asm__ volatile("mfc0 %0, $14" : "=r"(epc));
++	if ( ++wd_count % 300 == 0 )
++	{
++		ModuleInfo_t *mi;
++		/* "b ." is the idle loop: every thread is waiting for something */
++		if ( (epc & 3) == 0 && epc < 0x200000 && *(volatile u32 *)epc == 0x1000ffff )
++			Kprintf("# IOP heartbeat %d: idle (all threads waiting)\n", wd_count / 300);
++		else if ( (mi = SearchModuleCBByAddr((void *)epc)) != NULL )
++			Kprintf("# IOP heartbeat %d: pc %x in %s+%x\n", wd_count / 300, epc,
++			        mi->name ? mi->name : "?", epc - mi->text_start);
++		else
++			Kprintf("# IOP heartbeat %d: pc %x\n", wd_count / 300, epc);
++	}
++	return wd_handler(wd_arg);
++}
++#endif
++
+ int RegisterIntrHandler(int irq, int mode, int (*handler)(void *arg), void *arg)
+ {
++#ifdef ORION_WATCHDOG
++	if ( irq == IOP_IRQ_VBLANK && handler != wd_vblank )
++	{
++		wd_handler = handler;
++		wd_arg = arg;
++		handler = wd_vblank;
++		arg = NULL;
++	}
++#endif
+ 	int intr_handler_offset;
+ 	int state;
+ 
+@@ -578,7 +617,7 @@ int dma_interrupt_handler(void *userdata)
  		dma2_intr_flags = ((iop_mmio_hwport->dmac2.dicr2 & masked_icr_2_tmp) >> 24) & 0x3F;
  #endif
  		dma1_intr_flags_tmp = iop_mmio_hwport->dmac1.dicr1 & masked_icr_1_tmp;
@@ -257,6 +358,17 @@ index 9eb81d4..a85cf02 100644
  		bus_error_intr_flag = (dma1_intr_flags_tmp >> 15) & 1;
  #ifndef BUILDING_INTRMANP
  		dmac2_enable_set(p_intrman_internals, 2);
+diff --git a/iop/system/intrman/src/irx_imports.h b/iop/system/intrman/src/irx_imports.h
+index df53f31..3fb1b16 100644
+--- a/iop/system/intrman/src/irx_imports.h
++++ b/iop/system/intrman/src/irx_imports.h
+@@ -19,5 +19,6 @@
+ 
+ #include <excepman.h>
+ #include <loadcore.h>
++#include <sysmem.h>
+ 
+ #endif /* IOP_IRX_IMPORTS_H */
 diff --git a/iop/system/loadcore/src/loadcore.c b/iop/system/loadcore/src/loadcore.c
 index 4a2c22d..76f1986 100644
 --- a/iop/system/loadcore/src/loadcore.c

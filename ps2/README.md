@@ -66,6 +66,13 @@ registers` means a thread record was overwritten; the IOP stops there.
 EXCEPMAN used to loop silently), with the code, address, bad address and
 return address.
 
+For hangs that are not crashes, build with `ORION_DEBUG=1 ./build.sh`.
+It also writes `orion-ps2-bios-debug.bin`, which prints
+`# IOP heartbeat N: ...` every 5 seconds. `idle (all threads waiting)`
+means the IOP is waiting for something (the EE, a disc read, an
+interrupt). `pc X in MODULE+OFFSET` means it is busy there. The same
+address over and over is a loop.
+
 Homebrew ELFs can be wrapped into a test disc with
 `tools/elf2iso.sh program.elf out.iso`.
 
@@ -110,6 +117,7 @@ export PS2SDKSRC=$PWD PATH=$PWD/tools/srxfixup/bin:$PATH
 cd /path/to/ps2 && ./build.sh         # writes orion-ps2-bios.bin
 ```
 
+`ORION_DEBUG=1 ./build.sh` also writes the heartbeat ROM (see Reading the log).
 `run.sh` runs the ROM headless in a libretro PCSX2 core for testing;
 `test/disc/build.sh` builds the test disc.
 
@@ -125,6 +133,7 @@ boot before, and a few of them had bugs that only show up then:
   outside the stack area it protects.
 - SYSMEM: never added a new block table when the first one filled up.
 - INTRMAN: read the DMA interrupt flags from the wrong bits.
+- INTRMAN (debug builds only, `ORION_WATCHDOG`): the IOP heartbeat.
 - MODLOAD: treated a successful file read as a failure.
 - SECRMAN: the MechaCon step 0x86 of card authentication treated success
   as failure, so no memory card ever authenticated (games saw no card).
