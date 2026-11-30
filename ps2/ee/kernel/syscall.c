@@ -15,6 +15,11 @@ static u8 unhandled_seen[32];
 int kdepth;
 void *call_gp;
 
+extern s32 sys_SetAlarm();
+extern s32 sys_ReleaseAlarm();
+#define sys_SetAlarm_ sys_SetAlarm
+#define sys_ReleaseAlarm_ sys_ReleaseAlarm
+
 static s32 sys_unhandled(void)
 {
 	return -1;
@@ -36,8 +41,18 @@ ctx_t *exception_c(ctx_t *c, u32 cause)
 		s32 r;
 		c->epc += 4;
 		if (!fn) {
-			kprintf("# unknown syscall %d at %x\n", n, c->epc - 4);
-			fn = (rawsys_t)sys_unhandled;
+			/* An empty slot: someone wrote 0 into the table. Say how much
+			 * of it is gone (a program overwriting kernel memory shows as
+			 * many zeroed slots), and keep the alarm calls working. */
+			int i, zero = 0;
+			for (i = 0; i < 256; i++)
+				zero += !syscall_table[i];
+			kprintf("# kernel: syscall %d slot is empty (called at %x; %d empty slots)\n", n, c->epc - 4, zero);
+			if (idx >= 0xFC) {
+				syscall_table[idx] = (u32)(idx < 0xFE ? (void *)sys_SetAlarm_ : (void *)sys_ReleaseAlarm_);
+				fn = (rawsys_t)syscall_table[idx];
+			} else
+				fn = (rawsys_t)sys_unhandled;
 		}
 		/* Syscall 8, once a kernel patch has installed it, is the
 		 * patch's ResumeIntrDispatch: the end of a user-mode callback
@@ -111,15 +126,36 @@ static s32 sys_MachineType(void) { return 0; }
  * points at the original kernel's internals, which this one doesn't have. */
 static s32 sys_SetSyscall(int n, void *f)
 {
-	if (n >= 0 && n < 0x100)
+	static int logged;
+	if (logged < 24) {
+		logged++;
+		kprintf("# kernel: SetSyscall(%x, %x)\n", n, (u32)f);
+	}
+	if (n >= 0 && n < 0x100) {
+		/* the alarm slots must never be left empty (see exception_c) */
+		if (!f && n >= 0xFC)
+			f = n < 0xFE ? (void *)sys_SetAlarm : (void *)sys_ReleaseAlarm;
 		sys_set(n, f);
+	}
 	else if (n >= 0x120 && n < 0x130)
 		intc_set_khandler(n - 0x120, f), kprintf("# kernel patch: INTC %d handler %x\n", n - 0x120, (u32)f);
 	else
 		kprintf("# SetSyscall(%x) ignored\n", n);
 	return 0;
 }
-static s32 sys_Copy(void *d, const void *s, int n) { kmemcpy(d, s, n); return 0; }
+static s32 sys_Copy(void *d, const void *s, int n)
+{
+	static int logged;
+	if (logged < 24) {
+		logged++;
+		kprintf("# kernel: kernel copy %x <- %x, %d bytes\n", (u32)d, (u32)s, n);
+	}
+	/* never let a copy wipe this kernel's own syscall table */
+	if ((u32)d < (u32)syscall_table + sizeof(syscall_table) && (u32)d + n > (u32)syscall_table)
+		kprintf("# kernel: that copy overlaps the syscall table\n");
+	kmemcpy(d, s, n);
+	return 0;
+}
 static s32 sys_GetEntryAddress(int n)
 {
 	if (n >= 0x120 && n < 0x130)
