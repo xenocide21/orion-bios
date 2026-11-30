@@ -25,3 +25,5 @@ ps2/test/ioprp/img/
 ps2/test/ioprp/*.IMG
 ps2/test/disc/pattern.bin
 ps2/test/disc/cdobj/
+ps2/test/memclr/obj/
+ps2/test/memclr/irx/

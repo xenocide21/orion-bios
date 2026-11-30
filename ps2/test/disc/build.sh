@@ -26,5 +26,6 @@ make -s -C ../ioprp PS2SDKSRC=$S >/dev/null
   && rm -f IOPRP.IMG && cd img && ${ROMIMG:-$S/tools/romimg/bin/romimg} -c ../IOPRP.IMG IOPBTCONF ORTEST PADDING >/dev/null )
 # any small IOP module will do for the "load a module from the disc" check
 make -s -C $S/iop/cdvd/cdvdstm PS2SDKSRC=$S >/dev/null
+make -s -C ../memclr PS2SDKSRC=$S >/dev/null
 python3 ../../tools/mkps2iso.py orion-testdisc.iso ORIONTEST SYSTEM.CNF testprog.elf=ORTS_000.01 ../ioprp/IOPRP.IMG=MODULES/IOPRP.IMG \
-	$S/iop/cdvd/cdvdstm/irx/cdvdstm.irx=MODULES/CDVDSTM.IRX
+	$S/iop/cdvd/cdvdstm/irx/cdvdstm.irx=MODULES/CDVDSTM.IRX ../memclr/irx/memclr.irx=MODULES/MEMCLR.IRX

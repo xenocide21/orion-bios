@@ -195,8 +195,10 @@ int main(int argc, char **argv)
 			printf("# TESTDISC: disc file %d bytes, sum %08x, 8-byte reads %d, first difference %d\n", n, sum, small, bad);
 		}
 	}
-	/* and what they do next: load modules from the disc */
+	/* and what they do next: load modules from the disc, some after
+	 * clearing all free IOP memory */
 	SifLoadFileInit();
+	printf("# TESTDISC: memory clear module %d\n", SifLoadModule("cdrom0:\\MODULES\\MEMCLR.IRX;1", 0, 0));
 	printf("# TESTDISC: disc module %d\n", SifLoadModule("cdrom0:\\MODULES\\CDVDSTM.IRX;1", 0, 0));
 	SifLoadFileExit();
 	SetGsCrt(1, 2, 0);
