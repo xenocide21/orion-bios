@@ -124,6 +124,10 @@ boot before, and a few of them had bugs that only show up then:
   timers that had been set up (inverted check), 32-bit compare values
   skipped timer 3, StopHardTimer and SetOverflowHandler left interrupts
   disabled, and FreeHardTimer reset the timer only while it still had users.
+- CDVDFSV: the EE's sceCdInit re-initialised the drive without the
+  file-system lock the other EE commands take. A game rebooting the IOP
+  into its own module image can call it while UDNL is still reading that
+  image, and the drive was left busy forever ("Read Time Out").
 - LOADFILE: when a program segment started inside data already read into
   the other half of its double buffer, it sent the wrong memory to the EE
   (programs with a small first segment loaded as garbage).

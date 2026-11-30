@@ -1,3 +1,28 @@
+diff --git a/iop/cdvd/cdvdfsv/src/cdvdfsv.c b/iop/cdvd/cdvdfsv/src/cdvdfsv.c
+index a291316..29b411f 100644
+--- a/iop/cdvd/cdvdfsv/src/cdvdfsv.c
++++ b/iop/cdvd/cdvdfsv/src/cdvdfsv.c
+@@ -339,7 +339,19 @@ static void *cbrpc_rpc1_cdinit(int fno, void *buffer, int length)
+ 	(void)length;
+ 
+ 	VERBOSE_PRINTF(1, "sceCdInit call\n");
+-	sceCdInit(((const cdvdfsv_rpc1_inpacket_t *)buffer)->m_mode);
++	/* Orion: take the file-system lock, as the other EE commands do. The
++	 * EE can call this while an IOP thread is in the middle of a file read
++	 * (a game rebooting the IOP binds as soon as this server is up, while
++	 * UDNL is still reading the module image); re-initialising the drive
++	 * under that read left it busy forever. */
++	{
++		int lock = 255;
++
++		sceCdSC(0xFFFFFFF6, &lock);
++		sceCdInit(((const cdvdfsv_rpc1_inpacket_t *)buffer)->m_mode);
++		lock = 0;
++		sceCdSC(0xFFFFFFF6, &lock);
++	}
+ 	g_cdvdfsv_spinctl = -1;
+ 	g_cdvdfsv_initres.m_debug_mode = g_verbose_level ? 254 : 0;
+ 	g_cdvdfsv_initres.m_cdvdfsv_ver = (u16)_irx_id.v;
 diff --git a/iop/cdvd/cdvdman/src/cdvdman.c b/iop/cdvd/cdvdman/src/cdvdman.c
 index b3fb46d..2b292bb 100644
 --- a/iop/cdvd/cdvdman/src/cdvdman.c
