@@ -62,6 +62,9 @@ server the EE tried to reach before any module registered it. A few of these
 at start-up are normal; one that is the last line before a hang points at a
 module the game is waiting for. `# threadman: thread ... has bad saved
 registers` means a thread record was overwritten; the IOP stops there.
+`# IOP exception N at ...` reports a crash on the IOP (where ps2sdk's
+EXCEPMAN used to loop silently), with the code, address, bad address and
+return address.
 
 Homebrew ELFs can be wrapped into a test disc with
 `tools/elf2iso.sh program.elf out.iso`.

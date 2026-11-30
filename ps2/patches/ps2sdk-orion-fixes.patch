@@ -178,6 +178,54 @@ index d895a8c..a6f90f2 100644
  {
      unsigned char MechaChallenge2[8], CardIV[8], CardMaterial[8], CardNonce[8], MechaChallenge1[8], MechaChallenge3[8], CardResponse1[8], CardResponse2[8], CardResponse3[8];
  
+diff --git a/iop/system/excepman/src/excepman.c b/iop/system/excepman/src/excepman.c
+index 5eeb818..ab7173f 100644
+--- a/iop/system/excepman/src/excepman.c
++++ b/iop/system/excepman/src/excepman.c
+@@ -227,6 +227,15 @@ static void allocate_list(void)
+ 	exception_list[i].next = NULL;
+ }
+ 
++u32 orion_exc_stack[256];
++void orion_exc_report(u32 ra, u32 badvaddr)
++{
++	u32 epc, status, cause;
++	__asm__ volatile("lw %0, 0x404($zero)\n lw %1, 0x408($zero)\n lw %2, 0x40C($zero)" : "=r"(epc), "=r"(status), "=r"(cause));
++	Kprintf("# IOP exception %d at %x (badvaddr %x, ra %x, status %x); the IOP stops here\n",
++	        (int)((cause >> 2) & 31), epc, badvaddr, ra, status);
++}
++
+ // clang-format off
+ __asm__ (
+ 	"\t" ".set push" "\n"
+@@ -296,6 +305,15 @@ __asm__ (
+ 	"\t" "default_exception_handler:" "\n"
+ 	"\t" ".word 0" "\n"
+ 	"\t" ".word 0" "\n"
++	/* Orion: say what happened before stopping (an unhandled IOP exception
++	 * used to be a silent hang). The shellcode saved EPC, Status and Cause
++	 * at 0x404/0x408/0x40C; ra is still the interrupted code's. */
++	"\t" "lui         $sp, %hi(orion_exc_stack + 1024)" "\n"
++	"\t" "addiu       $sp, $sp, %lo(orion_exc_stack + 1024)" "\n"
++	"\t" "move        $a0, $ra" "\n"
++	"\t" "mfc0        $a1, $8" "\n"
++	"\t" "jal         orion_exc_report" "\n"
++	"\t" " nop" "\n"
+ 	"\t" "exception_handler_infloop:" "\n"
+ 	"\t" "b           exception_handler_infloop" "\n"
+ 	"\t" " nop" "\n"
+diff --git a/iop/system/excepman/src/imports.lst b/iop/system/excepman/src/imports.lst
+index bdd5e93..8dabc11 100644
+--- a/iop/system/excepman/src/imports.lst
++++ b/iop/system/excepman/src/imports.lst
+@@ -1,6 +1,7 @@
+ 
+ sysmem_IMPORTS_start
+ I_AllocSysMemory
++I_Kprintf
+ sysmem_IMPORTS_end
+ 
+ loadcore_IMPORTS_start
 diff --git a/iop/system/igreeting/src/igreeting.c b/iop/system/igreeting/src/igreeting.c
 index dfa09e3..16e01f4 100644
 --- a/iop/system/igreeting/src/igreeting.c
