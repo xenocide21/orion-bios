@@ -96,7 +96,9 @@ Homebrew ELFs can be wrapped into a test disc with
   reach their menus' loading stages; others still crash or hang. They use
   kernel calls and module functions this BIOS may not have yet.
 - PS2 CD-ROM (blue-bottom) discs: only DVD images boot so far.
-- No browser, memory card manager or settings screen.
+- No full browser: no audio CD or DVD playback, clock or system settings
+  beyond the region and language menu. The memory card screen lists saves
+  as text (no 3D icons) and shows Japanese titles as `?`.
 
 ## Using it
 
