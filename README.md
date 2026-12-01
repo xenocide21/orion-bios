@@ -54,3 +54,12 @@ OpenBIOS from PCSX-Redux (MIT). The GBA BIOS builds on the Cult-of-GBA BIOS
 it builds on FreeDiskSysROM by James Athey. The PS2 BIOS uses ps2sdk's IOP
 modules and EE library code (Academic Free License 2.0), modified; the notices that
 ship with the PS2 ROM are in `ps2/THIRD-PARTY-NOTICES.txt`. Each folder states its own terms.
+
+## Trademarks
+
+Orion is an independent project. It is not affiliated with, endorsed by or
+sponsored by Sony Interactive Entertainment, Nintendo, Sega, Atari or any
+other console maker. PlayStation, PS1, PS2, Game Boy, Game Boy Color, Game Boy
+Advance, Famicom Disk System, Master System, Atari 7800 and Lynx are
+trademarks of their respective owners, used here only to say which hardware
+each BIOS is made for. Orion includes no original console BIOS and no game.

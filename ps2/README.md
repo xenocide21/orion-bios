@@ -219,3 +219,11 @@ ROM, including the BSD, MIT and newlib code inside ps2sdk's SYSCLIB.
 The only Sony name left in the ROM is the memory card format's own
 signature ("Sony PS2 Memory Card Format"), which cards must carry to be
 recognised.
+
+## Trademarks
+
+Orion is an independent project, not affiliated with, endorsed by or
+sponsored by Sony Interactive Entertainment. PlayStation and PS2 are
+trademarks of Sony Interactive Entertainment Inc., used here only to say
+which console this BIOS is made for. The ROM contains no Sony code and no
+game data.
