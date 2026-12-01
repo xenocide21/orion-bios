@@ -110,7 +110,7 @@ reports the region as USA.
 | `iop/IOPBTCONF`, `iop/modules.txt` | The IOP boot list and which ps2sdk module each ROM file is |
 | `iop/orionsnd/` | ORIONSND: plays the boot sound; `gen_sound.py` renders and encodes it |
 | `patches/ps2sdk-orion-fixes.patch` | Fixes to ps2sdk's IOP modules this BIOS needs (see below) |
-| `tools/` | ROM packer is `mkrom.py`; also an ISO builder, an SPU2 ADPCM encoder and IOP RAM dump readers |
+| `tools/` | ROM packer is `mkrom.py`; also an ISO builder, an SPU2 ADPCM encoder, IOP RAM dump readers, and `modscan.py`/`modcmp.py`, which list the IOP library imports in your own game discs and report any the ROM can't satisfy (names and numbers only; nothing is extracted) |
 | `test/disc/` | A synthetic test disc: boots, reboots the IOP, loads modules, reboots into its own IOPRP image (`test/ioprp/`), paints the screen green |
 
 You need the ps2dev toolchains (`mips64r5900el-ps2-elf-*` for the EE,
