@@ -768,3 +768,90 @@ index 132f97f..dc940c2 100644
  
      return 0;
  }
+diff --git a/iop/fs/romdrv/Makefile b/iop/fs/romdrv/Makefile
+--- a/iop/fs/romdrv/Makefile
++++ b/iop/fs/romdrv/Makefile
+@@ -13,7 +13,8 @@
+ 	system/intrman \
+ 	system/ioman \
+ 	system/loadcore \
+-	system/sysclib
++	system/sysclib \
++	system/sysmem
+ 
+ IOP_OBJS = romdrv.o imports.o exports.o
+ 
+diff --git a/iop/fs/romdrv/src/imports.lst b/iop/fs/romdrv/src/imports.lst
+--- a/iop/fs/romdrv/src/imports.lst
++++ b/iop/fs/romdrv/src/imports.lst
+@@ -16,3 +16,7 @@
+ I_memset
+ I_memcpy
+ sysclib_IMPORTS_end
++
++sysmem_IMPORTS_start
++I_Kprintf
++sysmem_IMPORTS_end
+diff --git a/iop/fs/romdrv/src/irx_imports.h b/iop/fs/romdrv/src/irx_imports.h
+--- a/iop/fs/romdrv/src/irx_imports.h
++++ b/iop/fs/romdrv/src/irx_imports.h
+@@ -20,5 +20,6 @@
+ #include <ioman.h>
+ #include <loadcore.h>
+ #include <sysclib.h>
++#include <sysmem.h>
+ 
+ #endif /* IOP_IRX_IMPORTS_H */
+diff --git a/iop/fs/romdrv/src/romdrv.c b/iop/fs/romdrv/src/romdrv.c
+--- a/iop/fs/romdrv/src/romdrv.c
++++ b/iop/fs/romdrv/src/romdrv.c
+@@ -13,6 +13,7 @@
+ #include <ioman.h>
+ #include <loadcore.h>
+ #include <sysclib.h>
++#include <sysmem.h>
+ #include <irx.h>
+ 
+ #include "romdrv.h"
+@@ -164,10 +165,41 @@
+     return result;
+ }
+ 
++/* Orion: the boot screen's region choice. The EE sets one of the top four
++ * bits of the SIF MSFLG register (EE->IOP flags; the EE can only set bits,
++ * so they outlast every IOP reboot until the next boot screen clears them).
++ * rom0:ROMVER then reads ROMVER_A / _E / _J / _H, whose region letter
++ * matches the choice. */
++static const char *romver_for_region(const char *path)
++{
++    static const char names[4][9] = { "ROMVER_A", "ROMVER_E", "ROMVER_J", "ROMVER_H" };
++    static const char want[] = "ROMVER";
++    u32 flags;
++    int i, b;
++
++    while (*path == '/' || *path == '\\')
++        path++;
++    for (i = 0; want[i]; i++)
++        if (path[i] != want[i])
++            return path;
++    if (path[i] != '\0' && path[i] != ';')
++        return path;
++    flags = *(volatile u32 *)0xBD000020;
++    for (b = 3; b >= 0; b--)
++        if (flags & (1u << (28 + b))) {
++            Kprintf("ROMDRV: ROMVER -> %s\n", names[b]);
++            return names[b];
++        }
++    return path;
++}
++
+ static int romOpen(iop_file_t *fd, const char *path, int mode)
+ {
+     int OldState;
+ 
++    if (fd->unit == 0)
++        path = romver_for_region(path);
++
+     if (fd->unit < ROMDRV_MAX_IMAGES) {
+         struct RomImg *image;
+ 

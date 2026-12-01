@@ -58,6 +58,9 @@ int _start(int argc, char *argv[])
 	int id;
 	(void)argc;
 	(void)argv;
+	/* the boot screen is starting: forget the last region choice (the top
+	 * four MSFLG bits, see ROMDRV; an IOP write clears the bits it names) */
+	*(volatile unsigned int *)0xBD000020 = 0xF0000000u;
 	t.attr = TH_C;
 	t.option = 0;
 	t.thread = snd_thread;

@@ -50,9 +50,15 @@ ${EE}strip -o out/eeload.elf ee/eeload/eeload.elf
 ${EE}strip -o out/osdsys.elf ee/osdsys/osdsys.elf
 
 printf '0230AC20261129' > out/romver.txt
+# one ROMVER per region for the boot screen's region choice (ROMDRV picks)
+ROMVERS=""
+for r in A E J H; do
+	printf "0230${r}C20261129" > out/romver_$r.txt
+	ROMVERS="$ROMVERS ROMVER_$r=out/romver_$r.txt"
+done
 python3 mkrom.py out/orion-ps2-bios.bin RESET=reset/reset.bin ROMVER=out/romver.txt \
 	KERNEL=out/kernel.bin EELOAD=out/eeload.elf OSDSYS=out/osdsys.elf \
-	IOPBOOT=iop/iopboot/iopboot.bin IOPBTCONF=iop/IOPBTCONF $IOPMODS
+	IOPBOOT=iop/iopboot/iopboot.bin IOPBTCONF=iop/IOPBTCONF $IOPMODS $ROMVERS
 cp out/orion-ps2-bios.bin orion-ps2-bios.bin
 
 if [ "${ORION_DEBUG:-0}" != 0 ]; then
@@ -62,5 +68,5 @@ if [ "${ORION_DEBUG:-0}" != 0 ]; then
 	python3 mkrom.py orion-ps2-bios-debug.bin RESET=reset/reset.bin ROMVER=out/romver.txt \
 		KERNEL=out/kernel.bin EELOAD=out/eeload.elf OSDSYS=out/osdsys.elf \
 		IOPBOOT=iop/iopboot/iopboot.bin IOPBTCONF=iop/IOPBTCONF \
-		$(echo $IOPMODS | sed 's|INTRMAN=out/iop/INTRMAN|INTRMAN=out/iop/INTRMAN-WATCHDOG|') >/dev/null
+		$(echo $IOPMODS | sed 's|INTRMAN=out/iop/INTRMAN|INTRMAN=out/iop/INTRMAN-WATCHDOG|') $ROMVERS >/dev/null
 fi

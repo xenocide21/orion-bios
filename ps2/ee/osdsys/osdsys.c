@@ -25,6 +25,7 @@ static inline int sc3(int n, u32 a, u32 b, u32 c)
 #define SetGsCrt(i, m, f) sc3(2, (i), (m), (f))
 #define FlushCache(m) sc3(100, (m), 0, 0)
 #define LoadExecPS2(path) sc3(6, (u32)(path), 0, 0)
+#define SetOsdConfigParam(p) sc3(0x4A, (u32)(p), 0, 0)
 
 static void puts_sio(const char *s)
 {
@@ -249,6 +250,79 @@ static int star_level(int f, int s, int i)
 	return l;
 }
 
+/* ---- region / language menu ---------------------------------------------------
+ * Shown once the boot screen has played. Region 0 is "Auto": taken from the
+ * disc's serial when it boots. The choice reaches the game two ways:
+ *  - the OSD configuration (language, time zone) games read with
+ *    GetOsdConfigParam, set here with SetOsdConfigParam;
+ *  - rom0:ROMVER's region letter: one of the top four bits of the SIF MSFLG
+ *    register tells ROMDRV (IOP) which ROMVER_x to hand out. */
+enum { REG_AUTO, REG_USA, REG_EUROPE, REG_JAPAN, REG_ASIA };
+static const char region_letter[NUM_REGIONS] = { 'A', 'A', 'E', 'J', 'H' };
+static const short region_tz[NUM_REGIONS] = { -300, -300, 60, 540, 480 };   /* minutes from UTC */
+/* LANG_NAMES order (gen_osd.py) -> OSD language codes */
+static const u8 lang_code[NUM_LANGS] = { 1, 2, 4, 3, 5, 6, 7, 0 };
+static const char *const region_name[NUM_REGIONS] = { "auto", "USA", "Europe", "Japan", "Asia" };
+static int menu_on, menu_row, menu_region, menu_lang;
+static u32 menu_tbp[NUM_MENU];
+
+static void draw_menu_line(int m, int y, int bright)
+{
+	int c = bright ? 128 : 64;
+	tsprite(tex0(menu_tbp[m], menu_w[m] / 64, menu_w[m], MENU_H), ((640 - menu_vis[m]) / 2) * 16, y * 16,
+	        menu_vis[m] * 16, MENU_H * 16, 0, 0, menu_vis[m], MENU_H, rgba(c, c, c + 8, 128));
+}
+
+/* the disc's region from its serial (cdrom0:\SLES_525.41;1 -> Europe) */
+static int region_from_path(const char *path)
+{
+	const char *n = path, *p;
+	char c[4];
+	int i;
+	for (p = path; *p; p++)
+		if (*p == '\\' || *p == '/' || *p == ':')
+			n = p + 1;
+	for (i = 0; i < 4; i++) {
+		c[i] = n[i];
+		if (c[i] >= 'a' && c[i] <= 'z')
+			c[i] -= 32;
+		if (!c[i])
+			return REG_USA;
+	}
+	if (c[0] == 'S' && c[2] == 'E' && (c[1] == 'L' || c[1] == 'C'))
+		return REG_EUROPE;                                  /* SLES SCES SLED SCED */
+	if (c[0] == 'S' && c[2] == 'P' && (c[1] == 'L' || c[1] == 'C'))
+		return REG_JAPAN;                                   /* SLPS SLPM SCPS SCPM */
+	if (c[0] == 'S' && (c[2] == 'A' || c[2] == 'K' || c[2] == 'C') && (c[1] == 'L' || c[1] == 'C') && c[3] != 'S')
+		return REG_ASIA;                                    /* SLAJ SCAJ SLKA SCKA SCCS */
+	if (c[0] == 'S' && c[1] == 'C' && c[2] == 'C')
+		return REG_ASIA;
+	return REG_USA;                                         /* SLUS SCUS and the rest */
+}
+
+static void apply_region(const char *path)
+{
+	int r = menu_region == REG_AUTO ? region_from_path(path) : menu_region;
+	int l = lang_code[menu_lang];
+	u32 cfg = (l ? 1u : 0u) << 4                            /* japLanguage: 1 = not Japanese */
+	          | 2u << 13                                    /* version: extended languages */
+	          | (u32)l << 16                                /* language */
+	          | ((u32)region_tz[r] & 0x7FF) << 21;          /* time zone */
+	static u32 cfg_word;
+	cfg_word = cfg;
+	SetOsdConfigParam(&cfg_word);
+	/* ROMVER region for ROMDRV: bit 28 + (A, E, J, H) */
+	{
+		static const char order[4] = { 'A', 'E', 'J', 'H' };
+		int b;
+		for (b = 0; b < 4; b++)
+			if (order[b] == region_letter[r])
+				*(volatile u32 *)0xB000F220 = 1u << (28 + b);   /* MSFLG: EE writes set bits */
+	}
+	printf("# OSDSYS: region %s%s (ROMVER %c), language %d\n", region_name[r],
+	       menu_region == REG_AUTO ? " (from the disc)" : "", region_letter[r], l);
+}
+
 /* memory card prompt: which message lines to show (-1: none, URL shown) */
 static int card_line[2] = { -1, -1 };
 static u32 msg_tbp[NUM_MSG];
@@ -357,8 +431,12 @@ static void draw_frame(int f, u32 fbp)
 		}
 	}
 
-	/* URL, or the memory card prompt in its place */
-	if (card_line[0] >= 0) {
+	/* URL, or the region menu or the memory card prompt in its place */
+	if (menu_on) {
+		draw_menu_line(menu_region, 358, menu_row == 0);
+		draw_menu_line(NUM_REGIONS + menu_lang, 388, menu_row == 1);
+		draw_menu_line(NUM_MENU - 1, 418, 1);
+	} else if (card_line[0] >= 0) {
 		int k;
 		for (k = 0; k < 2; k++) {
 			int m = card_line[k];
@@ -381,7 +459,7 @@ void sound_start_async(void);
 
 int main(int argc, char **argv)
 {
-	int f, ps1_noted = 0, result_since = 0, prompt_since = 0, disc_wait = 0;
+	int f, ps1_noted = 0, result_since = 0, prompt_since = 0, disc_wait = 0, menu_since = 0;
 	unsigned int pad_prev = 0;
 	(void)argc;
 	(void)argv;
@@ -406,6 +484,12 @@ int main(int argc, char **argv)
 			off += msg_w[m] * MSG_H;
 			tbp += (msg_w[m] / 64) * ((MSG_H + 31) / 32) * 32;
 		}
+		for (m = 0, off = 0; m < NUM_MENU; m++) {
+			menu_tbp[m] = tbp;
+			upload(tbp, menu_w[m] / 64, menu_w[m], MENU_H, tex_menu + off);
+			off += menu_w[m] * MENU_H;
+			tbp += (menu_w[m] / 64) * 32;
+		}
 	}
 	(void)rnd;
 	puts_sio("# OSDSYS: textures uploaded\n");
@@ -423,6 +507,30 @@ int main(int argc, char **argv)
 			puts_sio("# OSDSYS: boot screen done\n");
 		/* once the screen has played: the memory card prompt, if a card
 		 * needs it, then look for a disc every two seconds */
+		if (f == DONE) {
+			menu_on = 1;
+			menu_since = f;
+		}
+		if (menu_on) {
+			unsigned int now = card_buttons(), hit = now & ~pad_prev;
+			pad_prev = now;
+			if (hit)
+				menu_since = f;                       /* 10 s from the last press */
+			if (hit & 0x0050)                         /* up, down */
+				menu_row ^= 1;
+			if (hit & 0x00A0) {                       /* right, left */
+				int d = (hit & 0x0020) ? 1 : -1;
+				if (menu_row == 0)
+					menu_region = (menu_region + d + NUM_REGIONS) % NUM_REGIONS;
+				else
+					menu_lang = (menu_lang + d + NUM_LANGS) % NUM_LANGS;
+			}
+			if ((hit & 0x4008) || f - menu_since >= 600) {   /* cross, start, or 10 s */
+				menu_on = 0;
+				printf("# OSDSYS: region choice %d, language choice %d\n", menu_region, menu_lang);
+			}
+			continue;
+		}
 		if (f >= DONE) {
 			int slot, st = card_state(&slot);
 			unsigned int now = card_buttons(), hit = now & ~pad_prev;
@@ -462,6 +570,7 @@ int main(int argc, char **argv)
 					puts_sio(path);
 					puts_sio("\n");
 					card_shutdown();
+					apply_region(path);
 					LoadExecPS2(path);
 				} else if (r < 0 && !ps1_noted) {
 					puts_sio("# OSDSYS: PlayStation 1 discs are not supported\n");

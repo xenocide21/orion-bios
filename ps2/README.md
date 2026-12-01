@@ -26,6 +26,14 @@ drive. It holds no Sony code.
   the ROM (SIO2MAN, PADMAN, MCMAN, MCSERV, LIBSD).
 - OSDSYS: the Orion boot screen with its sound, then it reads SYSTEM.CNF and
   boots the disc. PlayStation 1 discs are not supported.
+- Region and language: when the boot screen has played it asks for the
+  console region (Auto from the disc's serial, USA, Europe, Japan, Asia) and
+  the language (↑↓ choose, ←→ change, ✕ or START boots; it goes on by itself
+  after 10 seconds). Games see the choice in GetOsdConfigParam (language, time
+  zone) and in rom0:ROMVER's region letter: the EE sets one of the top four
+  SIF MSFLG bits, ROMDRV then serves ROMVER_A/_E/_J/_H, and the boot screen's
+  sound module clears the bits the next time it starts. Emulator fast boot
+  skips the boot screen and so the menu (the defaults stay: USA ROMVER).
 - Memory cards: after the boot screen, an unformatted card in either slot
   is offered for formatting (✕ formats, ○ skips; with no answer it is
   formatted after 10 seconds, as an unformatted card holds nothing).

@@ -147,6 +147,17 @@ MSGS = [
     line([('Formatting failed', (255, 150, 150), FONT)]),
 ]
 
+# region / language menu, shown when the boot screen has played (one page
+# row high each: MENU_H <= 32). Order must match REGIONS / LANGS in osdsys.c.
+GOLD, DIM = (255, 214, 120), (140, 150, 185)
+def menu_row(label, value):
+    return line([(label, WHITE, FONT), ('  \u25c0  ', DIM, SYM), (value, GOLD, FONT), ('  \u25b6', DIM, SYM)], size=19)
+REGION_NAMES = ['Auto (from the disc)', 'USA', 'Europe', 'Japan', 'Asia']
+LANG_NAMES = ['English', 'Fran\u00e7ais', 'Deutsch', 'Espa\u00f1ol', 'Italiano', 'Nederlands', 'Portugu\u00eas', 'Japanese']
+MENU = [menu_row('Region', n) for n in REGION_NAMES] + [menu_row('Language', n) for n in LANG_NAMES]
+MENU.append(line([('\u2191\u2193', CROSS, SYM), (' choose   ', WHITE, FONT), ('\u2190\u2192', CROSS, SYM),
+                  (' change   ', WHITE, FONT), ('\u2715', CROSS, SYM), (' start  (starts itself in 10 s)', WHITE, FONT)], size=16))
+
 # ---- emit
 def words(img):
     a = img.astype(np.uint32)
@@ -186,5 +197,20 @@ o.append('#define NUM_MSG %d\n#define MSG_H %d' % (len(msg_p), MSG_H))
 o.append(arr('msg_w', 'unsigned short', [m.shape[1] for m in msg_p]))
 o.append(arr('msg_vis', 'unsigned short', [m.shape[1] for m in MSGS]))
 o.append(arr('tex_msg', 'unsigned int', [v for m in msg_p for v in words(m)], fmt='0x%08x', per=8))
+MENU_H = max(m.shape[0] for m in MENU)
+assert MENU_H <= 32, MENU_H
+menu_p = []
+for m in MENU:
+    w = (m.shape[1] + 63) & ~63
+    out = np.zeros((MENU_H, w, 4), np.uint8); out[:m.shape[0], :m.shape[1]] = m
+    menu_p.append(out)
+o.append('#define NUM_MENU %d\n#define MENU_H %d\n#define NUM_REGIONS %d\n#define NUM_LANGS %d' % (len(menu_p), MENU_H, len(REGION_NAMES), len(LANG_NAMES)))
+o.append(arr('menu_w', 'unsigned short', [m.shape[1] for m in menu_p]))
+o.append(arr('menu_vis', 'unsigned short', [m.shape[1] for m in MENU]))
+o.append(arr('tex_menu', 'unsigned int', [v for m in menu_p for v in words(m)], fmt='0x%08x', per=8))
+# GS memory: textures start at block 9664 (TBP_MSG); 16384 blocks in all
+blocks = sum((m.shape[1] // 64) * ((MSG_H + 31) // 32) * 32 for m in msg_p) + sum((m.shape[1] // 64) * 32 for m in menu_p)
+assert 9664 + blocks <= 16384, blocks
+print('menu', len(menu_p), 'MENU_H', MENU_H, 'texture blocks end at', 9664 + blocks)
 open(os.path.join(HERE, 'osd_assets.h'), 'w').write('\n'.join(o) + '\n')
 print('title', title_p.shape, 'url', url_p.shape, 'TX', TX, 'UX', UX)
