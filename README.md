@@ -52,4 +52,5 @@ The Orion code is MIT licensed (see `LICENSE`). The PlayStation BIOS builds on
 OpenBIOS from PCSX-Redux (MIT). The GBA BIOS builds on the Cult-of-GBA BIOS
 (MIT; its license is in `gba/cult/LICENSE`). The FDS BIOS is LGPL-3.0 because
 it builds on FreeDiskSysROM by James Athey. The PS2 BIOS uses ps2sdk's IOP
-modules and EE library code (Academic Free License 2.0). Each folder states its own terms.
+modules and EE library code (Academic Free License 2.0), modified; the notices that
+ship with the PS2 ROM are in `ps2/THIRD-PARTY-NOTICES.txt`. Each folder states its own terms.
