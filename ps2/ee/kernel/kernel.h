@@ -122,6 +122,7 @@ typedef struct tcb {
 	void *heap_base;
 	int heap_size;
 	int used;
+	int susp_shown;                   /* SuspendThread on itself: reads as suspended until switched out */
 	ctx_t ctx __attribute__((aligned(16)));
 } tcb_t;
 

@@ -114,6 +114,8 @@ ctx_t *schedule(void)
 			}
 	if (current && current != t && current->status == THS_RUN)
 		current->status = THS_READY;
+	if (t != current)
+		t->susp_shown = 0;
 	current = t;
 	if (t != &threads[0])
 		t->status = THS_RUN;
@@ -204,6 +206,9 @@ typedef struct {
 	int current_priority;
 	u32 attr;
 	u32 option;
+	int wait_type;                       /* ReferThreadStatus fills these three too */
+	int wait_id;
+	int wakeup_count;
 } ee_thread_t;
 
 typedef struct {
@@ -260,6 +265,8 @@ s32 sys_ExitThread(void)
 	if (t != &threads[0]) {
 		ready_remove(t);
 		t->status = THS_DORMANT;
+		t->prio = t->init_prio;          /* a dormant thread reads its initial priority */
+		t->susp_shown = 0;
 	}
 	need_resched = 1;
 	return 0;
@@ -316,6 +323,8 @@ s32 sys_TerminateThread(int id)
 	else
 		unwait(t);
 	t->status = THS_DORMANT;
+	t->prio = t->init_prio;
+	t->susp_shown = 0;
 	return id;
 }
 
@@ -391,8 +400,13 @@ s32 sys_ReferThreadStatus(int id, ee_thread_t *p)
 		p->current_priority = t->prio;
 		p->attr = t->attr;
 		p->option = t->option;
+		p->wait_type = (t->status & THS_WAIT) ? t->wait_type : 0;
+		p->wait_id = (t->status & THS_WAIT) && t->wait_type == WAIT_SEMA ? t->wait_id : 0;
+		p->wakeup_count = t->wakeup_count;
+		if (t->susp_shown)
+			p->status = THS_SUSPEND;
 	}
-	return t->status;
+	return t->susp_shown ? THS_SUSPEND : t->status;
 }
 
 s32 sys_SleepThread(void)
@@ -445,10 +459,18 @@ s32 sys_CancelWakeupThread(int id)
 s32 sys_SuspendThread(int id)
 {
 	tcb_t *t = get_thread(id);
-	if (!t || t == current || t == &threads[0])
+	if (!t || t == &threads[0])
 		return ERR_UNKNOWN_THID;
 	if (t->status == THS_DORMANT)
 		return ERR_DORMANT;
+	if ((t->status & THS_SUSPEND) || t->susp_shown)
+		return -1;                       /* already suspended */
+	if (t == current) {
+		/* The original accepts this and reports the thread as suspended, but it keeps
+		 * running; it reads as running again once it has been switched out and back. */
+		t->susp_shown = 1;
+		return id;
+	}
 	if (t->status == THS_READY || t->status == THS_RUN) {
 		ready_remove(t);
 		t->status = THS_SUSPEND;
