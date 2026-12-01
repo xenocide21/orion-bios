@@ -26,6 +26,7 @@ static inline int sc3(int n, u32 a, u32 b, u32 c)
 #define FlushCache(m) sc3(100, (m), 0, 0)
 #define LoadExecPS2(path) sc3(6, (u32)(path), 0, 0)
 #define SetOsdConfigParam(p) sc3(0x4A, (u32)(p), 0, 0)
+#define SetOsdConfigParam2(p, n, o) sc3(0x6E, (u32)(p), (n), (o))
 
 static void puts_sio(const char *s)
 {
@@ -260,6 +261,9 @@ static int star_level(int f, int s, int i)
 enum { REG_AUTO, REG_USA, REG_EUROPE, REG_JAPAN, REG_ASIA };
 static const char region_letter[NUM_REGIONS] = { 'A', 'A', 'E', 'J', 'H' };
 static const short region_tz[NUM_REGIONS] = { -300, -300, 60, 540, 480 };   /* minutes from UTC */
+/* ConfigParam2 byte 1: daylight saving (bit 4), 12-hour clock (bit 5), date order (bits 6-7:
+ * 0 YYYY/MM/DD, 1 MM/DD/YYYY, 2 DD/MM/YYYY) */
+static const u8 region_fmt[NUM_REGIONS] = { 1 << 6 | 1 << 5, 1 << 6 | 1 << 5, 2 << 6, 0, 0 };
 /* LANG_NAMES order (gen_osd.py) -> OSD language codes */
 static const u8 lang_code[NUM_LANGS] = { 1, 2, 4, 3, 5, 6, 7, 0 };
 static const char *const region_name[NUM_REGIONS] = { "auto", "USA", "Europe", "Japan", "Asia" };
@@ -311,6 +315,15 @@ static void apply_region(const char *path)
 	static u32 cfg_word;
 	cfg_word = cfg;
 	SetOsdConfigParam(&cfg_word);
+	/* ConfigParam2: format byte, version 2, and the full language code */
+	{
+		static u8 cfg2[4];
+		cfg2[0] = 0;
+		cfg2[1] = region_fmt[r];
+		cfg2[2] = 2;
+		cfg2[3] = (u8)l;
+		SetOsdConfigParam2(cfg2, 4, 0);
+	}
 	/* ROMVER region for ROMDRV: bit 28 + (A, E, J, H) */
 	{
 		static const char order[4] = { 'A', 'E', 'J', 'H' };
@@ -319,8 +332,8 @@ static void apply_region(const char *path)
 			if (order[b] == region_letter[r])
 				*(volatile u32 *)0xB000F220 = 1u << (28 + b);   /* MSFLG: EE writes set bits */
 	}
-	printf("# OSDSYS: region %s%s (ROMVER %c), language %d\n", region_name[r],
-	       menu_region == REG_AUTO ? " (from the disc)" : "", region_letter[r], l);
+	printf("# OSDSYS: region %s%s (ROMVER %c), language %d, config %x, date/time %x\n", region_name[r],
+	       menu_region == REG_AUTO ? " (from the disc)" : "", region_letter[r], l, cfg, region_fmt[r]);
 }
 
 /* memory card prompt: which message lines to show (-1: none, URL shown) */

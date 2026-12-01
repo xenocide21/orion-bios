@@ -88,21 +88,34 @@ ctx_t *exception_c(ctx_t *c, u32 cause)
 }
 
 /* ---- misc syscalls ---------------------------------------------------------- */
-static u32 osd_config = 0x00000000;   /* English, 4:3, ... */
-static u32 osd_config2[2];
+/* Settings before OSDSYS picks a region (fast boot): English, OSD version 2, US Eastern time;
+ * ConfigParam2 says MM/DD/YYYY, 12-hour clock, version 2, English. OSDSYS overwrites both. */
+static u32 osd_config = 1u << 4 | 2u << 13 | 1u << 16 | ((u32)-300 & 0x7FF) << 21;
+static u8 osd_config2[128] = { 0, 1 << 6 | 1 << 5, 2, 1 };
 
 static s32 sys_SetOsdConfigParam(u32 *p) { if (p) osd_config = *p; return 0; }
 static s32 sys_GetOsdConfigParam(u32 *p) { if (p) *p = osd_config; return 0; }
-static s32 sys_SetOsdConfigParam2(u32 *p, int size, int offset)
+/* ConfigParam2 is a 128-byte area; an access running past its end is cut short there. */
+static u32 osd_config2_span(int size, int offset)
 {
-	if (p && offset >= 0 && offset + size <= 8)
-		kmemcpy((u8 *)osd_config2 + offset, p, size);
+	if (size <= 0 || offset < 0 || offset >= (int)sizeof(osd_config2))
+		return 0;
+	if (offset + size > (int)sizeof(osd_config2))
+		size = sizeof(osd_config2) - offset;
+	return (u32)size;
+}
+static s32 sys_SetOsdConfigParam2(u8 *p, int size, int offset)
+{
+	u32 n = osd_config2_span(size, offset);
+	if (p && n)
+		kmemcpy(osd_config2 + offset, p, n);
 	return 0;
 }
-static s32 sys_GetOsdConfigParam2(u32 *p, int size, int offset)
+static s32 sys_GetOsdConfigParam2(u8 *p, int size, int offset)
 {
-	if (p && offset >= 0 && offset + size <= 8)
-		kmemcpy(p, (u8 *)osd_config2 + offset, size);
+	u32 n = osd_config2_span(size, offset);
+	if (p && n)
+		kmemcpy(p, osd_config2 + offset, n);
 	return 0;
 }
 
