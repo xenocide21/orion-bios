@@ -12,6 +12,9 @@
 #include <libmc.h>
 #include <libpad.h>
 #include "card.h"
+#include "cardmgr.h"
+
+extern int cm_driver_ok;
 
 int printf(const char *fmt, ...);
 #define puts_card(s) printf("%s", s)
@@ -122,6 +125,7 @@ static void card_check(void)
 		card_st = CARD_DONE;
 		return;
 	}
+	cm_driver_ok = 1;
 	for (slot = 0; slot < 2; slot++) {
 		type = format = 0;
 		res = -10;
@@ -154,7 +158,7 @@ static void sound_thread(void *arg)
 	(void)arg;
 	sound_start();
 	card_check();
-	ExitDeleteThread();
+	cm_worker();                 /* then serves the memory card screen */
 }
 
 void sound_start_async(void)

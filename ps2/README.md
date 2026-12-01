@@ -37,6 +37,12 @@ drive. It holds no Sony code.
 - Memory cards: after the boot screen, an unformatted card in either slot
   is offered for formatting (✕ formats, ○ skips; with no answer it is
   formatted after 10 seconds, as an unformatted card holds nothing).
+- Memory card screen: hold SELECT while the boot screen plays (or press it
+  in the region menu or while waiting for a disc); it also opens by itself
+  when there is no disc. It lists the saves on each card (title from the
+  save's icon.sys, size, date) and copies, moves or deletes them, or formats
+  a card (asked twice). Saves a game marked copy-protected are not copied.
+  Titles are shown in ASCII; Japanese characters show as `?`.
 - The kernel patches program libraries install at start-up (the alarm
   patch: SetAlarm at 0xFC-0xFF, the TIM3 handler slot 0x12C and the
   user-mode callback return through syscall 8).

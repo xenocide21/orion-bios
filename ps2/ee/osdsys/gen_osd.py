@@ -208,8 +208,40 @@ o.append('#define NUM_MENU %d\n#define MENU_H %d\n#define NUM_REGIONS %d\n#defin
 o.append(arr('menu_w', 'unsigned short', [m.shape[1] for m in menu_p]))
 o.append(arr('menu_vis', 'unsigned short', [m.shape[1] for m in MENU]))
 o.append(arr('tex_menu', 'unsigned int', [v for m in menu_p for v in words(m)], fmt='0x%08x', per=8))
+# runtime font for the memory card screen: ASCII 32-126 plus button symbols
+# at codes 1-8 (cross, circle, triangle, square, up, down, left, right), in
+# 20x24 cells, 25 a row, white with coverage in alpha (tinted when drawn)
+FONT_SIZE, CELL_W, CELL_H, PER_ROW = 17, 20, 24, 25
+SYMS = {1: '\u2715', 2: '\u25cb', 3: '\u25b3', 4: '\u25a1', 5: '\u25b2', 6: '\u25bc', 7: '\u25c0', 8: '\u25b6'}
+def glyph(ch, ss=4):
+    sym = ord(ch) > 127
+    f = ImageFont.truetype(SYM if sym else FONT, (FONT_SIZE - (3 if sym else 0)) * ss)
+    if not sym:
+        try: f.set_variation_by_axes([520])
+        except Exception: pass
+    img = Image.new('L', (CELL_W * ss, CELL_H * ss), 0)
+    asc, desc = f.getmetrics()
+    adv = f.getlength(ch)
+    y = (CELL_H * ss - (asc + desc)) // 2 + (ss * 2 if sym else 0)
+    ImageDraw.Draw(img).text((ss, y), ch, font=f, fill=255)
+    img = img.resize((CELL_W, CELL_H), Image.LANCZOS)
+    return np.asarray(img, np.float32) / 255, int(round(adv / ss)) + (2 if sym else 0)
+codes = list(range(1, 9)) + list(range(32, 127))
+FONT_ROWS = (128 + PER_ROW - 1) // PER_ROW
+font_img = np.zeros((FONT_ROWS * CELL_H, 512, 4), np.uint8)
+font_adv = [0] * 128
+for c in codes:
+    a, adv = glyph(SYMS.get(c, chr(c)))
+    gx, gy = (c % PER_ROW) * CELL_W, (c // PER_ROW) * CELL_H
+    font_img[gy:gy + CELL_H, gx:gx + CELL_W, :3] = 255
+    font_img[gy:gy + CELL_H, gx:gx + CELL_W, 3] = np.round(a * 128).astype(np.uint8)
+    font_adv[c] = min(adv, CELL_W - 1)
+o.append('#define FONT_CW %d\n#define FONT_CH %d\n#define FONT_PER_ROW %d\n#define FONT_TH %d' % (CELL_W, CELL_H, PER_ROW, font_img.shape[0]))
+o.append(arr('font_adv', 'unsigned char', font_adv))
+o.append(arr('tex_font', 'unsigned int', words(font_img), fmt='0x%08x', per=8))
 # GS memory: textures start at block 9664 (TBP_MSG); 16384 blocks in all
 blocks = sum((m.shape[1] // 64) * ((MSG_H + 31) // 32) * 32 for m in msg_p) + sum((m.shape[1] // 64) * 32 for m in menu_p)
+blocks += 8 * font_img.shape[0] // 32 * 32 if font_img.shape[0] % 32 == 0 else 8 * ((font_img.shape[0] + 31) // 32) * 32
 assert 9664 + blocks <= 16384, blocks
 print('menu', len(menu_p), 'MENU_H', MENU_H, 'texture blocks end at', 9664 + blocks)
 open(os.path.join(HERE, 'osd_assets.h'), 'w').write('\n'.join(o) + '\n')

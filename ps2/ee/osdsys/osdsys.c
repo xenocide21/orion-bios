@@ -8,6 +8,7 @@
  * osd_assets.h (gen_osd.py). */
 #include "osd_assets.h"
 #include "card.h"
+#include "cardmgr.h"
 
 typedef unsigned int u32;
 typedef unsigned long long u64;
@@ -204,6 +205,64 @@ static void quadline(int x0, int y0, int x1, int y1, int half16, u64 col)
 	ad(XYZ2, xy(x1 - nx, y1 - ny));
 }
 
+/* ---- text (memory card screen): the font atlas from gen_osd.py ------------- */
+static u32 font_tbp;
+static int glyph_of(int c)
+{
+	c &= 0xFF;
+	return (c >= 1 && c <= 8) || (c >= 32 && c < 127) ? c : '?';
+}
+static int text_w(const char *s)
+{
+	int w = 0;
+	while (*s)
+		w += font_adv[glyph_of(*s++)];
+	return w;
+}
+/* draws s at (x, y) (pixels, top left), cut to maxw with "..." when longer;
+ * returns the x where it ended */
+static int text(int x, int y, const char *s, u64 col, int maxw)
+{
+	int w = text_w(s), cut = maxw > 0 && w > maxw, lim = cut ? maxw - 3 * font_adv['.'] : 0x7FFF;
+	ad(TEX1_1, 0);                                   /* nearest: sharp glyphs */
+	ad(TEX0_1, tex0(font_tbp, 8, 512, FONT_TH));
+	ad(PRIM, 6 | 0x10 | 0x40 | 0x100);
+	ad(RGBAQ, col);
+	for (;;) {
+		int c, u, v;
+		if (!*s) {
+			if (!cut)
+				break;
+			s = "...";
+			cut = 0;
+			lim = 0x7FFF;
+		}
+		c = glyph_of(*s);
+		if (x + font_adv[c] > lim && cut) {
+			s = "";
+			continue;
+		}
+		s++;
+		u = (c % FONT_PER_ROW) * FONT_CW;
+		v = (c / FONT_PER_ROW) * FONT_CH;
+		ad(UV, uv(u * 16, v * 16));
+		ad(XYZ2, xy(x * 16, y * 16));
+		ad(UV, uv((u + FONT_CW) * 16, (v + FONT_CH) * 16));
+		ad(XYZ2, xy((x + FONT_CW) * 16, (y + FONT_CH) * 16));
+		x += font_adv[c];
+	}
+	ad(TEX1_1, 0x60);
+	return x;
+}
+static void text_c(int y, const char *s, u64 col)  /* centred */
+{
+	text((640 - text_w(s)) / 2, y, s, col, 0);
+}
+static void text_r(int xr, int y, const char *s, u64 col)  /* right-aligned at xr */
+{
+	text(xr - text_w(s), y, s, col, 0);
+}
+
 static int vsync_stuck_noted;
 static void wait_vsync(void)
 {
@@ -336,6 +395,392 @@ static void apply_region(const char *path)
 	       menu_region == REG_AUTO ? " (from the disc)" : "", region_letter[r], l, cfg, region_fmt[r]);
 }
 
+/* ---- memory card screen ------------------------------------------------------
+ * Opened by holding SELECT while the boot screen plays (or pressing it in the
+ * region menu or while waiting for a disc), and by itself when there is no
+ * disc. Lists the saves on each card; copy, move, delete, format. */
+int disc_find_boot(char *path, int size);
+int snprintf(char *buf, unsigned int n, const char *fmt, ...);
+
+enum { CM_LIST, CM_OPTIONS, CM_CONFIRM, CM_BUSY, CM_MESSAGE };
+enum { CF_DELETE, CF_REPLACE_COPY, CF_REPLACE_MOVE, CF_FORMAT1, CF_FORMAT2 };
+enum { RET_MENU, RET_DISC };
+#define PAD_SELECT 0x0001
+#define PAD_START 0x0008
+#define PAD_UP 0x0010
+#define PAD_RIGHT 0x0020
+#define PAD_DOWN 0x0040
+#define PAD_LEFT 0x0080
+#define PAD_L1 0x0400
+#define PAD_R1 0x0800
+#define PAD_TRIANGLE 0x1000
+#define PAD_CIRCLE 0x2000
+#define PAD_CROSS 0x4000
+#define PAD_SQUARE 0x8000
+#define CM_ROWS 10
+#define CM_ROW_H 26
+#define CM_LIST_Y 128
+
+static int cm_on, cm_ret, cm_slot, cm_mode, cm_opt, cm_confirm, cm_busy_op, cm_msg_until;
+static int cm_sel[2], cm_top[2];
+static char cm_msg[2][96];
+static char cm_disc[256];           /* a disc that turned up while the screen was open */
+static int cm_disc_tick;
+
+static u64 c_white, c_dim, c_gold, c_cross, c_circle, c_tri, c_sq, c_red, c_green;
+static void cm_colours(void)
+{
+	c_white = rgba(235, 238, 255, 128);
+	c_dim = rgba(140, 150, 185, 128);
+	c_gold = rgba(255, 214, 120, 128);
+	c_cross = rgba(120, 170, 255, 128);
+	c_circle = rgba(255, 110, 110, 128);
+	c_tri = rgba(90, 220, 170, 128);
+	c_sq = rgba(240, 140, 220, 128);
+	c_red = rgba(255, 150, 150, 128);
+	c_green = rgba(150, 240, 160, 128);
+}
+
+static void cm_message(const char *a, const char *b, int f, int frames)
+{
+	snprintf(cm_msg[0], sizeof(cm_msg[0]), "%s", a ? a : "");
+	snprintf(cm_msg[1], sizeof(cm_msg[1]), "%s", b ? b : "");
+	cm_mode = CM_MESSAGE;
+	cm_msg_until = f + frames;
+}
+
+static void cm_open(int ret)
+{
+	cm_on = 1;
+	cm_ret = ret;
+	cm_mode = CM_LIST;
+	cm_disc[0] = 0;
+	cm_disc_tick = 0;
+	if (cm_ready() && !cm_busy())
+		cm_start(CMOP_REFRESH, cm_slot, 0, 0);
+	printf("# OSDSYS: memory card screen opened\n");
+}
+
+static void cm_clamp(void)
+{
+	cm_slot_t *c = &cm_slots[cm_slot];
+	int n = c->state == CMS_OK ? c->nsaves : 0, *sel = &cm_sel[cm_slot], *top = &cm_top[cm_slot];
+	if (*sel >= n)
+		*sel = n - 1;
+	if (*sel < 0)
+		*sel = 0;
+	if (*sel < *top)
+		*top = *sel;
+	if (*sel >= *top + CM_ROWS)
+		*top = *sel - CM_ROWS + 1;
+	if (*top < 0)
+		*top = 0;
+}
+
+static const char *cm_state_text(const cm_slot_t *c)
+{
+	switch (c->state) {
+	case CMS_NONE: return "No memory card";
+	case CMS_UNFORMATTED: return "Not formatted";
+	case CMS_PS1: return "PlayStation memory card (not supported here)";
+	case CMS_ERROR: return "Can't read this card";
+	case CMS_NODRIVER: return "The memory card driver isn't answering";
+	case CMS_OK: return 0;
+	default: return "Reading...";
+	}
+}
+
+/* start a copy or move after the checks; returns 1 if it started */
+static int cm_try_copy(int move, int replace, int f)
+{
+	static char a[96];
+	cm_slot_t *c = &cm_slots[cm_slot], *d = &cm_slots[cm_slot ^ 1];
+	cm_save_t *sv = &c->saves[cm_sel[cm_slot]];
+	if (sv->prot) {
+		cm_message("This save can't be copied:", "the game marked it as copy-protected.", f, 240);
+		return 0;
+	}
+	if (d->state != CMS_OK) {
+		snprintf(a, sizeof(a), "There's no formatted memory card in slot %d.", (cm_slot ^ 1) + 1);
+		cm_message(a, 0, f, 180);
+		return 0;
+	}
+	if (!replace && cm_find(cm_slot ^ 1, sv->dir) >= 0) {
+		cm_mode = CM_CONFIRM;
+		cm_confirm = move ? CF_REPLACE_MOVE : CF_REPLACE_COPY;
+		return 0;
+	}
+	{
+		int have = d->free_kb, old = cm_find(cm_slot ^ 1, sv->dir);
+		if (old >= 0)
+			have += (int)d->saves[old].kb;
+		if (have < (int)sv->kb + 1) {
+			static char b[96];
+			snprintf(a, sizeof(a), "Not enough space in slot %d.", (cm_slot ^ 1) + 1);
+			snprintf(b, sizeof(b), "This save needs %u KB; the card has %d KB free.", sv->kb, d->free_kb);
+			cm_message(a, b, f, 240);
+			return 0;
+		}
+	}
+	cm_busy_op = move ? CMOP_MOVE : CMOP_COPY;
+	cm_start(cm_busy_op, cm_slot, cm_sel[cm_slot], replace);
+	cm_mode = CM_BUSY;
+	return 1;
+}
+
+/* one frame of input; returns 1 when the screen closes */
+static int cm_input(unsigned int now, unsigned int hit, int f)
+{
+	static int hold, hold_since;
+	cm_slot_t *c = &cm_slots[cm_slot];
+	int n = c->state == CMS_OK ? c->nsaves : 0;
+	/* up/down repeat while held */
+	if (now & (PAD_UP | PAD_DOWN)) {
+		if (!hold) {
+			hold = 1;
+			hold_since = f;
+		} else if (f - hold_since > 18 && (f - hold_since) % 4 == 0)
+			hit |= now & (PAD_UP | PAD_DOWN);
+	} else
+		hold = 0;
+
+	switch (cm_mode) {
+	case CM_LIST:
+		if (hit & PAD_UP)
+			cm_sel[cm_slot]--;
+		if (hit & PAD_DOWN)
+			cm_sel[cm_slot]++;
+		if ((hit & (PAD_LEFT | PAD_RIGHT | PAD_L1 | PAD_R1)) && !cm_busy()) {
+			cm_slot ^= 1;
+			cm_start(CMOP_REFRESH, cm_slot, 0, 0);
+		}
+		if ((hit & PAD_SQUARE) && !cm_busy())
+			cm_start(CMOP_REFRESH, cm_slot, 0, 0);
+		if ((hit & PAD_CROSS) && n > 0 && !cm_busy()) {
+			cm_mode = CM_OPTIONS;
+			cm_opt = 0;
+		}
+		if ((hit & PAD_TRIANGLE) && !cm_busy() && (c->state == CMS_OK || c->state == CMS_UNFORMATTED)) {
+			cm_mode = CM_CONFIRM;
+			cm_confirm = CF_FORMAT1;
+		}
+		if (hit & (PAD_START | PAD_CIRCLE))
+			return !cm_busy();
+		cm_clamp();
+		break;
+	case CM_OPTIONS:
+		if (hit & PAD_UP)
+			cm_opt = (cm_opt + 3) % 4;
+		if (hit & PAD_DOWN)
+			cm_opt = (cm_opt + 1) % 4;
+		if (hit & PAD_CIRCLE)
+			cm_mode = CM_LIST;
+		if (hit & PAD_CROSS) {
+			if (cm_opt == 0 || cm_opt == 1)
+				cm_try_copy(cm_opt == 1, 0, f);
+			else if (cm_opt == 2) {
+				cm_mode = CM_CONFIRM;
+				cm_confirm = CF_DELETE;
+			} else
+				cm_mode = CM_LIST;
+		}
+		break;
+	case CM_CONFIRM:
+		if (hit & PAD_CIRCLE)
+			cm_mode = CM_LIST;
+		else if (hit & PAD_CROSS) {
+			if (cm_confirm == CF_DELETE) {
+				cm_busy_op = CMOP_DELETE;
+				cm_start(CMOP_DELETE, cm_slot, cm_sel[cm_slot], 0);
+				cm_mode = CM_BUSY;
+			} else if (cm_confirm == CF_REPLACE_COPY || cm_confirm == CF_REPLACE_MOVE) {
+				cm_try_copy(cm_confirm == CF_REPLACE_MOVE, 1, f);
+			} else if (cm_confirm == CF_FORMAT1) {
+				cm_confirm = CF_FORMAT2;
+			} else {
+				cm_busy_op = CMOP_FORMAT;
+				cm_start(CMOP_FORMAT, cm_slot, 0, 0);
+				cm_mode = CM_BUSY;
+			}
+		}
+		break;
+	case CM_BUSY:
+		if (!cm_busy()) {
+			static const char *done[] = { 0, 0, "Deleted.", "Copied.", "Moved.", "Formatted." };
+			int r = cm_result();
+			if (r == CMR_OK)
+				cm_message(done[cm_busy_op], 0, f, 90);
+			else if (r == CMR_NOSPACE)
+				cm_message("Not enough space on the other card.", 0, f, 180);
+			else if (r == CMR_NOCARD)
+				cm_message("The other card isn't there any more.", 0, f, 180);
+			else if (r == CMR_PROTECTED)
+				cm_message("This save is copy-protected.", 0, f, 180);
+			else
+				cm_message("That didn't work.", "The card may be full, damaged or removed.", f, 240);
+			printf("# OSDSYS: card operation %d: result %d\n", cm_busy_op, r);
+			cm_clamp();
+		}
+		break;
+	case CM_MESSAGE:
+		if ((hit & (PAD_CROSS | PAD_CIRCLE | PAD_START)) || f >= cm_msg_until)
+			cm_mode = CM_LIST;
+		break;
+	}
+	return 0;
+}
+
+static void cm_panel(int x, int y, int w, int h)
+{
+	rect(x * 16, y * 16, w * 16, h * 16, rgba(10, 14, 34, 110), 1);
+	rect(x * 16, y * 16, w * 16, 2 * 16, rgba(255, 170, 90, 70), 1);
+}
+static void cm_popup(int x, int y, int w, int h)     /* solid, with a border: over the list */
+{
+	rect((x - 2) * 16, (y - 2) * 16, (w + 4) * 16, (h + 4) * 16, rgba(255, 170, 90, 90), 1);
+	rect(x * 16, y * 16, w * 16, h * 16, rgba(22, 26, 56, 128), 0);
+}
+
+static void cm_draw(int f)
+{
+	static char line[128];
+	cm_slot_t *c = &cm_slots[cm_slot];
+	const char *st = cm_ready() ? cm_state_text(c) : "Checking the memory cards...";
+	int i, x;
+
+	cm_panel(24, 26, 592, 396);
+	text(44, 36, "Memory Cards", c_gold, 0);
+	/* slot tabs */
+	for (i = 0; i < 2; i++) {
+		int tx = 400 + i * 104;
+		snprintf(line, sizeof(line), "Slot %d", i + 1);
+		if (i == cm_slot)
+			rect(tx * 16, 34 * 16, 96 * 16, 28 * 16, rgba(255, 170, 90, 50), 1);
+		text(tx + (96 - text_w(line)) / 2, 36, line, i == cm_slot ? c_white : c_dim, 0);
+	}
+	/* card line */
+	if (st)
+		text(44, 74, st, c_dim, 540);
+	else {
+		snprintf(line, sizeof(line), "PS2 memory card  -  %d KB free  -  %d save%s", c->free_kb, c->nsaves,
+		         c->nsaves == 1 ? "" : "s");
+		text(44, 74, line, c_dim, 540);
+	}
+	rect(44 * 16, 104 * 16, 552 * 16, 1 * 16, rgba(140, 150, 185, 60), 1);
+	/* the list */
+	if (!st) {
+		if (!c->nsaves)
+			text_c(CM_LIST_Y + 60, "No saves on this card", c_dim);
+		for (i = 0; i < CM_ROWS; i++) {
+			int k = cm_top[cm_slot] + i, y = CM_LIST_Y + i * CM_ROW_H;
+			cm_save_t *sv;
+			if (k >= c->nsaves)
+				break;
+			sv = &c->saves[k];
+			if (k == cm_sel[cm_slot] && cm_mode != CM_BUSY)
+				rect(36 * 16, (y - 2) * 16, 568 * 16, (CM_ROW_H - 2) * 16,
+				     rgba(255, 170, 90, 30 + (sine64[(f * 2) & 63] >> 3)), 1);
+			text(48, y, sv->title, k == cm_sel[cm_slot] ? c_white : rgba(205, 210, 235, 128), 340);
+			if (sv->prot)
+				text(394, y, "\x04", c_sq, 0);           /* square: copy-protected */
+			snprintf(line, sizeof(line), "%u KB", sv->kb);
+			text_r(486, y, line, c_dim);
+			if (sv->year)
+				snprintf(line, sizeof(line), "%04u-%02u-%02u", sv->year, sv->month, sv->day);
+			else
+				line[0] = 0;
+			text_r(596, y, line, c_dim);
+		}
+		if (cm_top[cm_slot] > 0)
+			text(604, CM_LIST_Y - 4, "\x05", c_dim, 0);
+		if (cm_top[cm_slot] + CM_ROWS < c->nsaves)
+			text(604, CM_LIST_Y + CM_ROWS * CM_ROW_H - 20, "\x06", c_dim, 0);
+	}
+	/* footer: the buttons */
+	x = 44;
+	x = text(x, 392, "\x01", c_cross, 0);
+	x = text(x + 4, 392, "options   ", c_white, 0);
+	x = text(x, 392, "\x03", c_tri, 0);
+	x = text(x + 4, 392, "format   ", c_white, 0);
+	x = text(x, 392, "\x04", c_sq, 0);
+	x = text(x + 4, 392, "re-read   ", c_white, 0);
+	x = text(x, 392, "\x07\x08", c_cross, 0);
+	x = text(x + 4, 392, "card   ", c_white, 0);
+	x = text(x, 392, "\x02", c_circle, 0);
+	text(x + 4, 392, cm_ret == RET_MENU ? "back" : "done", c_white, 0);
+	if (cm_disc[0])
+		text_c(430, "A disc is in the drive: close this screen to play it", c_gold);
+
+	/* pop-ups */
+	if (cm_mode == CM_OPTIONS) {
+		static const char *opt[4] = { "Copy to slot %d", "Move to slot %d", "Delete", "Cancel" };
+		cm_save_t *sv = &c->saves[cm_sel[cm_slot]];
+		cm_popup(150, 150, 340, 176);
+		text(170, 162, sv->title, c_gold, 300);
+		for (i = 0; i < 4; i++) {
+			int y = 200 + i * 28;
+			snprintf(line, sizeof(line), opt[i], (cm_slot ^ 1) + 1);
+			if (i == cm_opt)
+				rect(162 * 16, (y - 2) * 16, 316 * 16, 26 * 16, rgba(255, 170, 90, 45), 1);
+			text(180, y, line, (i < 2 && sv->prot) ? c_dim : (i == cm_opt ? c_white : rgba(205, 210, 235, 128)), 0);
+			if (i < 2 && sv->prot)
+				text(330, y, "(copy-protected)", c_dim, 0);
+		}
+	} else if (cm_mode == CM_CONFIRM) {
+		static char a[128], b[128];
+		cm_save_t *sv = &c->saves[cm_sel[cm_slot]];
+		const char *yes = "yes";
+		switch (cm_confirm) {
+		case CF_DELETE:
+			snprintf(a, sizeof(a), "Delete this save from slot %d?", cm_slot + 1);
+			snprintf(b, sizeof(b), "%s", sv->title);
+			yes = "delete";
+			break;
+		case CF_REPLACE_COPY:
+		case CF_REPLACE_MOVE:
+			snprintf(a, sizeof(a), "Slot %d already has this save.", (cm_slot ^ 1) + 1);
+			snprintf(b, sizeof(b), "Replace it with the one from slot %d?", cm_slot + 1);
+			yes = "replace";
+			break;
+		case CF_FORMAT1:
+			snprintf(a, sizeof(a), "Format the memory card in slot %d?", cm_slot + 1);
+			snprintf(b, sizeof(b), "Every save on it will be erased.");
+			yes = "continue";
+			break;
+		default:
+			snprintf(a, sizeof(a), "Are you sure? This can't be undone.");
+			snprintf(b, sizeof(b), "All saves on slot %d will be gone.", cm_slot + 1);
+			yes = "format";
+			break;
+		}
+		cm_popup(90, 160, 460, 140);
+		text_c(176, a, cm_confirm == CF_FORMAT2 ? c_red : c_white);
+		text(110 + (420 - (text_w(b) > 420 ? 420 : text_w(b))) / 2, 206, b, c_gold, 420);
+		x = (640 - text_w("\x01  ") - text_w(yes) - text_w("      \x02  no")) / 2;
+		x = text(x, 254, "\x01", c_cross, 0);
+		x = text(x + 6, 254, yes, c_white, 0);
+		x = text(x + 30, 254, "\x02", c_circle, 0);
+		text(x + 6, 254, "no", c_white, 0);
+	} else if (cm_mode == CM_BUSY) {
+		static const char *what[] = { 0, "Reading...", "Deleting...", "Copying...", "Moving...", "Formatting..." };
+		cm_popup(150, 180, 340, 92);
+		if (cm_busy_op == CMOP_COPY || cm_busy_op == CMOP_MOVE) {
+			int p = cm_progress();
+			snprintf(line, sizeof(line), "%s %d%%", what[cm_busy_op], p);
+			text_c(196, line, c_white);
+			rect(180 * 16, 236 * 16, 280 * 16, 12 * 16, rgba(60, 70, 110, 100), 1);
+			rect(180 * 16, 236 * 16, 280 * p * 16 / 100, 12 * 16, rgba(255, 170, 90, 110), 1);
+		} else {
+			text_c(206, what[cm_busy_op], c_white);
+		}
+	} else if (cm_mode == CM_MESSAGE) {
+		cm_popup(90, 180, 460, cm_msg[1][0] ? 92 : 64);
+		text_c(198, cm_msg[0], c_white);
+		if (cm_msg[1][0])
+			text_c(228, cm_msg[1], c_dim);
+	}
+}
+
 /* memory card prompt: which message lines to show (-1: none, URL shown) */
 static int card_line[2] = { -1, -1 };
 static u32 msg_tbp[NUM_MSG];
@@ -371,6 +816,12 @@ static void draw_frame(int f, u32 fbp)
 			int s = k == 2 ? 3 * 16 : 2 * 16;
 			rect(x * 16, y * 16, s, s, rgba(lv, lv, lv + 25, a), 1);
 		}
+	}
+
+	if (cm_on && card_line[0] < 0) {                   /* the memory card screen instead */
+		cm_draw(f);
+		pk_send();
+		return;
 	}
 
 	/* constellation lines */
@@ -449,6 +900,7 @@ static void draw_frame(int f, u32 fbp)
 		draw_menu_line(menu_region, 358, menu_row == 0);
 		draw_menu_line(NUM_REGIONS + menu_lang, 388, menu_row == 1);
 		draw_menu_line(NUM_MENU - 1, 418, 1);
+		text_r(620, 18, "SELECT  memory cards", c_dim);
 	} else if (card_line[0] >= 0) {
 		int k;
 		for (k = 0; k < 2; k++) {
@@ -463,16 +915,52 @@ static void draw_frame(int f, u32 fbp)
 		int a = f - URL_AT >= 16 ? 128 : (f - URL_AT) * 8;
 		tsprite(tex0(TBP_URL, 5, UW, UH), UX * 16, UY * 16, UW * 16, UH * 16, 0, 0, UW, UH,
 		        rgba(128, 128, 128, a));
+		if (f >= DONE)
+			text_c(418, "Insert a disc   -   SELECT  memory cards", rgba(140, 150, 185, a));
 	}
 	pk_send();
 }
 
-int disc_find_boot(char *path, int size);
 void sound_start_async(void);
+
+/* the memory card format prompt (from the boot-time check): returns the
+ * check's state; sets card_line for the screen */
+static int prompt_since, result_since;
+static int card_prompt(int f, unsigned int hit)
+{
+	int slot, st = card_state(&slot);
+	card_line[0] = card_line[1] = -1;
+	if (st == CARD_PROMPT) {
+		card_line[0] = slot;          /* "slot N is not formatted" */
+		card_line[1] = 2;             /* "Press X to format ... O to skip" */
+		/* an unformatted card holds nothing to lose: with no answer
+		 * (or no working controller) it is formatted after 10 s */
+		if (!prompt_since)
+			prompt_since = f;
+		if ((hit & 0x4000) || f - prompt_since >= 600) {   /* PAD_CROSS */
+			prompt_since = 0;
+			card_decide(1);
+		} else if (hit & 0x2000) {                        /* PAD_CIRCLE */
+			prompt_since = 0;
+			card_decide(2);
+		}
+	} else if (st == CARD_FORMATTING) {
+		card_line[0] = 3;
+	} else if (st == CARD_FORMATTED || st == CARD_FAILED) {
+		card_line[0] = st == CARD_FORMATTED ? 4 : 5;
+		if (!result_since)
+			result_since = f;
+		else if (f - result_since >= 120) {
+			result_since = 0;
+			card_decide(0);
+		}
+	}
+	return st;
+}
 
 int main(int argc, char **argv)
 {
-	int f, ps1_noted = 0, result_since = 0, prompt_since = 0, disc_wait = 0, menu_since = 0;
+	int f, ps1_noted = 0, disc_wait = 0, menu_since = 0, no_disc = 0, cm_want = 0, cm_auto = 0;
 	unsigned int pad_prev = 0;
 	(void)argc;
 	(void)argv;
@@ -503,8 +991,11 @@ int main(int argc, char **argv)
 			off += menu_w[m] * MENU_H;
 			tbp += (menu_w[m] / 64) * 32;
 		}
+		font_tbp = tbp;
+		upload(font_tbp, 8, 512, FONT_TH, tex_font);
 	}
 	(void)rnd;
+	cm_colours();
 	puts_sio("# OSDSYS: textures uploaded\n");
 	sound_start_async();
 	puts_sio("# OSDSYS: sound load started\n");
@@ -514,65 +1005,77 @@ int main(int argc, char **argv)
 		draw_frame(f, back);
 		wait_vsync();
 		GSPRIV(0x70) = (u64)back | (10ull << 9);
+		cm_tick();
 		if (f < 3 || f % 120 == 0)
 			printf("# OSDSYS: frame %d\n", f);
 		if (f == DONE)
 			puts_sio("# OSDSYS: boot screen done\n");
-		/* once the screen has played: the memory card prompt, if a card
-		 * needs it, then look for a disc every two seconds */
+		/* SELECT held while the boot screen plays: the memory card screen first */
+		if (f < DONE && (card_buttons() & PAD_SELECT))
+			cm_want = 1;
 		if (f == DONE) {
-			menu_on = 1;
-			menu_since = f;
+			if (cm_want)
+				cm_open(RET_MENU);
+			else {
+				menu_on = 1;
+				menu_since = f;
+			}
 		}
-		if (menu_on) {
-			unsigned int now = card_buttons(), hit = now & ~pad_prev;
-			pad_prev = now;
-			if (hit)
-				menu_since = f;                       /* 10 s from the last press */
-			if (hit & 0x0050)                         /* up, down */
-				menu_row ^= 1;
-			if (hit & 0x00A0) {                       /* right, left */
-				int d = (hit & 0x0020) ? 1 : -1;
-				if (menu_row == 0)
-					menu_region = (menu_region + d + NUM_REGIONS) % NUM_REGIONS;
-				else
-					menu_lang = (menu_lang + d + NUM_LANGS) % NUM_LANGS;
-			}
-			if ((hit & 0x4008) || f - menu_since >= 600) {   /* cross, start, or 10 s */
-				menu_on = 0;
-				printf("# OSDSYS: region choice %d, language choice %d\n", menu_region, menu_lang);
-			}
+		if (f < DONE)
 			continue;
-		}
-		if (f >= DONE) {
-			int slot, st = card_state(&slot);
+		{
 			unsigned int now = card_buttons(), hit = now & ~pad_prev;
+			int st;
 			pad_prev = now;
-			card_line[0] = card_line[1] = -1;
-			if (st == CARD_PROMPT) {
-				card_line[0] = slot;          /* "slot N is not formatted" */
-				card_line[1] = 2;             /* "Press X to format ... O to skip" */
-				/* an unformatted card holds nothing to lose: with no answer
-				 * (or no working controller) it is formatted after 10 s */
-				if (!prompt_since)
-					prompt_since = f;
-				if ((hit & 0x4000) || f - prompt_since >= 600) {   /* PAD_CROSS */
-					prompt_since = 0;
-					card_decide(1);
-				} else if (hit & 0x2000) {                        /* PAD_CIRCLE */
-					prompt_since = 0;
-					card_decide(2);
+			if (menu_on) {
+				if (hit)
+					menu_since = f;                   /* 10 s from the last press */
+				if (hit & 0x0050)                     /* up, down */
+					menu_row ^= 1;
+				if (hit & 0x00A0) {                   /* right, left */
+					int d = (hit & 0x0020) ? 1 : -1;
+					if (menu_row == 0)
+						menu_region = (menu_region + d + NUM_REGIONS) % NUM_REGIONS;
+					else
+						menu_lang = (menu_lang + d + NUM_LANGS) % NUM_LANGS;
 				}
-			} else if (st == CARD_FORMATTING) {
-				card_line[0] = 3;
-			} else if (st == CARD_FORMATTED || st == CARD_FAILED) {
-				card_line[0] = st == CARD_FORMATTED ? 4 : 5;
-				if (!result_since)
-					result_since = f;
-				else if (f - result_since >= 120) {
-					result_since = 0;
-					card_decide(0);
+				if (hit & PAD_SELECT) {
+					menu_on = 0;
+					cm_open(RET_MENU);
+					continue;
 				}
+				if ((hit & 0x4008) || f - menu_since >= 600) {   /* cross, start, or 10 s */
+					menu_on = 0;
+					printf("# OSDSYS: region choice %d, language choice %d\n", menu_region, menu_lang);
+				}
+				continue;
+			}
+			st = card_prompt(f, hit);
+			if (st != CARD_DONE && st != CARD_CHECKING)
+				continue;                     /* the format prompt has the controller */
+			if (cm_on) {
+				if (cm_input(now, hit, f)) {
+					cm_on = 0;
+					printf("# OSDSYS: memory card screen closed\n");
+					if (cm_ret == RET_MENU) {
+						menu_on = 1;
+						menu_since = f;
+					}
+					pad_prev = now;
+					continue;
+				}
+				/* while it's open after "no disc": watch for one */
+				if (cm_ret == RET_DISC && !cm_disc[0] && !cm_busy() && ++cm_disc_tick % 120 == 60) {
+					if (disc_find_boot(cm_disc, sizeof(cm_disc)) <= 0)
+						cm_disc[0] = 0;
+					else
+						printf("# OSDSYS: a disc turned up: %s\n", cm_disc);
+				}
+				continue;
+			}
+			if (hit & PAD_SELECT) {
+				cm_open(RET_DISC);
+				continue;
 			}
 			/* the disc waits for the card check (or 10 s, should it never end) */
 			if ((st == CARD_DONE || (st == CARD_CHECKING && f >= DONE + 600)) && ++disc_wait % 120 == 30) {
@@ -588,6 +1091,10 @@ int main(int argc, char **argv)
 				} else if (r < 0 && !ps1_noted) {
 					puts_sio("# OSDSYS: PlayStation 1 discs are not supported\n");
 					ps1_noted = 1;
+				} else if (r == 0 && ++no_disc == 2 && !cm_auto && st == CARD_DONE) {
+					cm_auto = 1;                      /* no disc: open the memory card screen */
+					puts_sio("# OSDSYS: no disc\n");
+					cm_open(RET_DISC);
 				}
 			}
 		}

@@ -46,7 +46,8 @@ ${EE}strip -o out/eeload.elf ee/eeload/eeload.elf
 ( cd ee/osdsys
   [ osd_assets.h -nt gen_osd.py ] || python3 gen_osd.py
   ${EE}gcc $EECF -D_EE -DNEWLIB_PORT_AWARE $(echo $PSINC | sed 's|-I\([^/]\)|-I../../\1|g') -I$PS2SDKSRC/ee/rpc/memorycard/include -I$PS2SDKSRC/ee/rpc/pad/include -D_XPAD -c disc.c -o disc.o
-  ${EE}gcc $EECF $EELD -T osdsys.ld start.S osdsys.c disc.o ../lib/libps2sdk-ee.a -lgcc -o osdsys.elf )
+  ${EE}gcc $EECF -D_EE -DNEWLIB_PORT_AWARE $(echo $PSINC | sed 's|-I\([^/]\)|-I../../\1|g') -I$PS2SDKSRC/ee/rpc/memorycard/include -c cardmgr.c -o cardmgr.o
+  ${EE}gcc $EECF $EELD -T osdsys.ld start.S osdsys.c disc.o cardmgr.o ../lib/libps2sdk-ee.a -lgcc -o osdsys.elf )
 ${EE}strip -o out/osdsys.elf ee/osdsys/osdsys.elf
 
 printf '0230AC20261129' > out/romver.txt
