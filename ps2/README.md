@@ -192,8 +192,8 @@ boot before, and a few of them had bugs that only show up then:
 The PS2 autotests kernel suites
 ([ps2autotests](https://github.com/unknownbrackets/ps2autotests), expected
 results recorded on hardware) all pass: 10 EE and 16 IOP tests. They run
-from disc images built around each test; `tools/modscan.py` aside, nothing
-from that project is part of this repository.
+from disc images built around each test; nothing from that project is part
+of this repository.
 
 ## Licenses
 
