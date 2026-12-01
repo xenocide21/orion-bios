@@ -189,6 +189,10 @@ boot before, and a few of them had bugs that only show up then:
 - STDIO: printf printed a buffer twice when the `\r` it adds before a
   newline filled it.
 - SYSCLIB: `%p` prints like `%x`, as the original library does.
+- SYSCLIB: strtol/strtoul come from ps2sdk's own code; the alternative
+  ps2sdk builds by default is Apple Public Source License code.
+- THREADMAN, CDVDFSV: their start-up banners named Sony; they now name
+  ps2sdk and Orion.
 - THREADMAN: CreateThread refuses TH_NO_FILLSTACK, TH_CLEAR_STACK and
   priority 0, like the ROM thread manager.
 - THREADMAN: message boxes never handed a message to a thread already
@@ -209,3 +213,9 @@ The Orion code is MIT licensed (`LICENSE`). The IOP modules and the EE
 library code come from ps2sdk, Academic Free License 2.0 (`PS2SDK-LICENSE.txt`);
 IOPBOOT's module loader is adapted from ps2sdk's UDNL. The wordmark and URL
 are rendered from Montserrat (SIL Open Font License, `MONTSERRAT-OFL.txt`).
+`THIRD-PARTY-NOTICES.txt` collects every notice that has to travel with the
+ROM, including the BSD, MIT and newlib code inside ps2sdk's SYSCLIB.
+
+The only Sony name left in the ROM is the memory card format's own
+signature ("Sony PS2 Memory Card Format"), which cards must carry to be
+recognised.

@@ -946,3 +946,45 @@ diff --git a/iop/system/threadman/src/thmsgbx.c b/iop/system/threadman/src/thmsg
 -    info->topPacket      = mbx->newest_msg->next;
 +    info->topPacket      = mbx->newest_msg ? mbx->newest_msg->next : NULL;
  }
+diff --git a/iop/system/sysclib/Makefile b/iop/system/sysclib/Makefile
+--- a/iop/system/sysclib/Makefile
++++ b/iop/system/sysclib/Makefile
+@@ -32,8 +32,11 @@
+ IOP_OBJS += size_optimized/strtoul.o
+ IOP_OBJS += size_optimized/sysclib_determine_base.o
+ else
+-IOP_OBJS += embeddedartistry_libc/stdlib/strtol.o
+-IOP_OBJS += embeddedartistry_libc/stdlib/strtoul.o
++# Orion: ps2sdk's own strtol/strtoul here too; the embeddedartistry ones are
++# Apple Public Source License code, which a freely redistributed ROM avoids.
++IOP_OBJS += size_optimized/strtol.o
++IOP_OBJS += size_optimized/strtoul.o
++IOP_OBJS += size_optimized/sysclib_determine_base.o
+ endif
+ 
+ ifneq (x$(USE_SIZE_OPTIMIZED),x0)
+diff --git a/iop/system/threadman/src/thcommon.c b/iop/system/threadman/src/thcommon.c
+--- a/iop/system/threadman/src/thcommon.c
++++ b/iop/system/threadman/src/thcommon.c
+@@ -205,7 +205,8 @@
+     (void)delayed;
+ 
+     CpuEnableIntr();
+-    printf("\r\nIOP Realtime Kernel Ver. 2.2\r\n    Copyright 1999-2002 (C) Sony Computer Entertainment Inc. \r\n");
++    // Orion: no Sony copyright banner in a ROM that contains no Sony code
++    printf("\r\nIOP thread manager (ps2sdk, Orion BIOS)\r\n");
+     return 0;
+ }
+ 
+diff --git a/iop/cdvd/cdvdfsv/src/cdvdfsv.c b/iop/cdvd/cdvdfsv/src/cdvdfsv.c
+--- a/iop/cdvd/cdvdfsv/src/cdvdfsv.c
++++ b/iop/cdvd/cdvdfsv/src/cdvdfsv.c
+@@ -241,7 +241,7 @@
+ 	if ( !sceSifCheckInit() )
+ 		sceSifInit();
+ 	sceSifInitRpc(0);
+-	PRINTF("cdvd driver module version 0.1.1 (C)SCEI\n");
++	PRINTF("cdvd driver module (ps2sdk, Orion BIOS)\n");
+ 	thparam2.thread = cdvdfsv_rpc1_th;
+ 	thparam2.attr = TH_C;
+ 	thparam2.stacksize = 0x1900;
