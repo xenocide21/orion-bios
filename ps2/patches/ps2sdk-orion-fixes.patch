@@ -855,3 +855,94 @@ diff --git a/iop/fs/romdrv/src/romdrv.c b/iop/fs/romdrv/src/romdrv.c
      if (fd->unit < ROMDRV_MAX_IMAGES) {
          struct RomImg *image;
  
+diff --git a/iop/system/stdio/src/stdio.c b/iop/system/stdio/src/stdio.c
+--- a/iop/system/stdio/src/stdio.c
++++ b/iop/system/stdio/src/stdio.c
+@@ -52,6 +52,8 @@
+             goto write_now;
+         case 10:
+             stdio_prnt_callback(context, '\r');
++            // the '\r' may have filled and flushed the buffer
++            current_length = context->current_length;
+             break;
+     }
+ 
+diff --git a/iop/system/sysclib/src/eyalroz_printf/printf.c b/iop/system/sysclib/src/eyalroz_printf/printf.c
+--- a/iop/system/sysclib/src/eyalroz_printf/printf.c
++++ b/iop/system/sysclib/src/eyalroz_printf/printf.c
+@@ -1307,12 +1307,10 @@
+       }
+ 
+       case 'p' : {
+-        width = sizeof(void*) * 2U + 2; // 2 hex chars per byte + the "0x" prefix
+-        flags |= FLAGS_ZEROPAD | FLAGS_POINTER;
++        // The original IOP library prints %p like %x: no "0x", no padding beyond what the
++        // format asks for (PS2 autotests, kernel/iop/libc/sprintf).
+         uintptr_t value = (uintptr_t)va_arg(args, void*);
+-        (value == (uintptr_t) NULL) ?
+-          out_rev_(output, ")lin(", 5, width, flags) :
+-          print_integer(output, (printf_unsigned_value_t) value, false, BASE_HEX, precision, width, flags);
++        print_integer(output, (printf_unsigned_value_t) value, false, BASE_HEX, precision, width, flags);
+         format++;
+         break;
+       }
+diff --git a/iop/system/threadman/src/thbase.c b/iop/system/threadman/src/thbase.c
+--- a/iop/system/threadman/src/thbase.c
++++ b/iop/system/threadman/src/thbase.c
+@@ -30,11 +30,14 @@
+         return KE_ILLEGAL_CONTEXT;
+     }
+ 
+-    if (thparam->attr & ~(TH_ASM | TH_C | TH_UMODE | TH_NO_FILLSTACK | TH_CLEAR_STACK)) {
++    // The ROM thread manager accepts only these attributes; TH_NO_FILLSTACK and
++    // TH_CLEAR_STACK are refused (PS2 autotests, kernel/iop/thread/create).
++    if (thparam->attr & ~(TH_ASM | TH_C | TH_UMODE)) {
+         return KE_ILLEGAL_ATTR;
+     }
+ 
+-    if ((u32)thparam->priority > (u32)126) {
++    // priorities 1-126; 0 is refused
++    if ((u32)thparam->priority - 1 > (u32)125) {
+         return KE_ILLEGAL_PRIORITY;
+     }
+ 
+diff --git a/iop/system/threadman/src/thmsgbx.c b/iop/system/threadman/src/thmsgbx.c
+--- a/iop/system/threadman/src/thmsgbx.c
++++ b/iop/system/threadman/src/thmsgbx.c
+@@ -181,6 +181,7 @@
+         thread->wait_type  = TSW_MBX;
+         thread->wait_event = &mbx->event;
+         thctx.run_next     = NULL;
++        mbx->event.waiter_count++;      // SendMbx hands messages to waiters only when this is set
+ 
+         if (mbx->event.attr & MBA_THPRI) {
+             // Unofficial: the following was inlined
+@@ -291,16 +292,19 @@
+ {
+     iop_message_t *latest, *oldest;
+ 
++    // Look at the queue only once it's known not to be empty: reading latest->next first
++    // let the compiler assume latest != NULL and drop the empty-box case, so the first
++    // message got a garbage link and address 0 was written to.
+     latest = mbx->newest_msg;
+-    oldest = latest->next;
+ 
+     mbx->msg_count++;
+ 
+-    if (!mbx->newest_msg) {
++    if (!latest) {
+         mbx->newest_msg = new_msg;
+         new_msg->next   = new_msg;
+         return;
+     }
++    oldest = latest->next;
+ 
+     if ((mbx->event.attr & MBA_MSPRI) == 0) {
+         new_msg->next   = oldest;
+@@ -329,5 +333,5 @@
+     info->option         = mbx->event.option;
+     info->numWaitThreads = mbx->event.waiter_count;
+     info->numMessage     = mbx->msg_count;
+-    info->topPacket      = mbx->newest_msg->next;
++    info->topPacket      = mbx->newest_msg ? mbx->newest_msg->next : NULL;
+ }

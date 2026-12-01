@@ -173,6 +173,27 @@ boot before, and a few of them had bugs that only show up then:
   mis-split paths into directories.
 - IGREETING: compared pointers instead of names when searching the ROM.
 - STDIO: given a newer version so it replaces SYSCLIB's placeholder.
+- LOADCORE: RegisterModule appended modules instead of keeping the list
+  sorted by address, and ReleaseModule could not unlink the first entry
+  (Gran Turismo 3's memory-clear module then hung the boot).
+- ROMDRV: serves `ROMVER` from ROMVER_A/E/J/H, as picked by the region
+  menu (not a fix; it's how the region choice reaches the games).
+- STDIO: printf printed a buffer twice when the `\r` it adds before a
+  newline filled it.
+- SYSCLIB: `%p` prints like `%x`, as the original library does.
+- THREADMAN: CreateThread refuses TH_NO_FILLSTACK, TH_CLEAR_STACK and
+  priority 0, like the ROM thread manager.
+- THREADMAN: message boxes never handed a message to a thread already
+  waiting in ReceiveMbx (the waiter wasn't counted), and the first message
+  sent to an empty box got a garbage link while address 0 was overwritten
+  (the empty check came after a read the compiler took as proof the box
+  wasn't empty).
+
+The PS2 autotests kernel suites
+([ps2autotests](https://github.com/unknownbrackets/ps2autotests), expected
+results recorded on hardware) all pass: 10 EE and 16 IOP tests. They run
+from disc images built around each test; `tools/modscan.py` aside, nothing
+from that project is part of this repository.
 
 ## Licenses
 
