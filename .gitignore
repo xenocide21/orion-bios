@@ -28,3 +28,7 @@ ps2/test/disc/cdobj/
 ps2/test/memclr/obj/
 ps2/test/memclr/irx/
 ps2/orion-ps2-bios-debug.bin
+genesis/build/
+genesis/testdisc/build/
+genesis/testdisc/*.iso
+genesis/testdisc/*.cue

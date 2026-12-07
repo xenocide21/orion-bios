@@ -1,0 +1,134 @@
+# Orion-CD-Bios: BIOS entry points
+
+Disc software reaches the boot ROM through fixed addresses. This file lists
+them, says which ones the test discs call, and what Orion-CD-Bios does for
+each. Addresses and function codes come from public sources (see
+HARDWARE.md, mainly Megadev [MD]); none of the behaviour was copied from a
+Sega ROM.
+
+Status key: **impl** = implemented, **part** = implemented with limits (see
+notes), **stub** = present, returns at once without doing the work.
+
+## Which entry points the test discs call
+
+Only one disc could be tested: the **Orion test disc** (`testdisc/`, built
+from source in this repo). No commercial or third-party Sega CD games were
+available in the build environment, so the lists for real games still have to
+be made by running the owner's games (see "Finding the calls a game makes").
+
+| Disc | Side | Entry points called |
+|---|---|---|
+| Orion test disc (IP) | main | `$0002AC` load default VDP regs, `$0002A0` clear VRAM, `$0002D8` display on, `$00033C` PRNG, `$000380` to BCD, `$00037C` to BCD byte; writes the level 6 slot address at `$FFFD08`; reads `$FFFDB5` (VDP register cache) and `$FFFE2A` (random value) |
+| Orion test disc (SP) | sub | SP header entries via USERCALL0/1/2 (`$5F28`/`$5F2E`/`$5F34`); `$5F10` WAITVSYNC; `$5F22` CDBIOS with codes `$81` CDBSTAT, `$83` CDBTOCREAD, `$20` ROMREADN, `$8A` CDCSTAT, `$8B` CDCREAD, `$8C` CDCTRN, `$8D` CDCACK, `$80` CDBCHK, `$89` CDCSTOP; reads `$5E80` (CDSTAT) |
+
+Every one of these passed in Genesis Plus GX and PicoDrive (TEST_RESULTS.md).
+
+## Main CPU: call table at `$000280`
+
+4-byte entries (`bra.w`). Names from [MD]. Registers as documented there.
+
+| Addr | Name | Status | Notes |
+|---|---|---|---|
+| 280 | BIOS_ENTRY | impl | restarts the boot ROM |
+| 284 | RESET | impl | restarts the boot ROM |
+| 288 | INIT | stub | undocumented |
+| 28C | INIT_SP | stub | undocumented |
+| 290 | VBLANK_HANDLER | part | IFL2, comm register sync (without the flag handshake), palette cache copy, user call `$FFFDA8` when bit 1 of `$FFFE26`, counter `$FFFE27`, pad read |
+| 294 | SET_HBLANK | impl | a1 -> `$FFFD0E`, gate array HINT vector -> `$FFFD0C` |
+| 298 | READ_JOYPAD | part | 3-button pads only; bit order S A C B R L D U is Orion's choice |
+| 29C | DETECT_CONTROLLER | part | always reports a joypad (`$0D`) |
+| 2A0 | CLEAR_VRAM | impl | no DMA |
+| 2A4 | CLEAR_TABLES | impl | planes A/B, window, first sprite |
+| 2A8 | CLEAR_VSRAM | impl | |
+| 2AC | LOAD_DEFAULT_VDP_REGS | impl | register list as documented in [MD]; cached at `$FFFDB4` |
+| 2B0 | LOAD_VDP_REGS | impl | a1 -> 0-terminated list |
+| 2B4 | VDP_FILL | impl | |
+| 2B8 | VDP_FILL_CLEAR | impl | |
+| 2BC | DMA_FILL_CLEAR | part | done without DMA |
+| 2C0 | DMA_FILL | part | done without DMA |
+| 2C4-2D4 | LOAD_MAP, LOAD_MAP_TEMPLATE, PLANE_FILL, DMA_XFER, DMA_XFER_WORD_RAM | stub | |
+| 2D8 | VDP_DISP_ENABLE | impl | |
+| 2DC | VDP_DISP_DISABLE | impl | |
+| 2E0, 2E4 | LOAD_PAL, LOAD_PAL_UPDATE | stub | |
+| 2E8 | COPY_PAL | impl | `$FFFB80` -> CRAM |
+| 2EC-2F4 | GFX_DECOMP, GFX_DECOMP_RAM, PROCESS_ENTITIES | stub | |
+| 2F8 | CLEAR_RAM | part | a0 = start, d7 = longs |
+| 2FC, 300 | (unknown), DISP_SPROBJ | stub | |
+| 304 | VBLANK_WAIT | impl | d0 = flags |
+| 308 | VBLANK_WAIT_DEFAULT | impl | |
+| 30C, 310 | COPY_SPRLIST, (unknown) | stub | |
+| 314 | SET_HBLANK_WORK_RAM | part | same as 294 |
+| 318 | DISABLE_HBLANK | impl | |
+| 31C-334 | PRINT, LOAD_1BPP_TILES, LOAD_FONT, LOAD_FONT_DEFAULTS, INPUT_REPEAT_DELAY, MAP_DECOMP, LOAD_STAMP_MAP | stub | no font in the ROM |
+| 338 | PRNG_MOD | impl | d0 = modulus |
+| 33C | PRNG | impl | 16-bit LFSR, value at `$FFFE2A` |
+| 340 | CLEAR_COMM | impl | |
+| 344 | COMM_SYNC | part | copies caches without the flag handshake |
+| 348-35C | (comm / unknown) | stub | |
+| 360 | TRIGGER_IFL2 | impl | |
+| 364 | SEGA_LOGO | stub | **called by retail security code**; Orion shows no logo and returns |
+| 368 | SET_VBLANK | impl | a1 -> `$FFFD08` |
+| 36C-378 | LOAD_MAP_HORIZ, (unknown), DMA_COPY, (unknown) | stub | |
+| 37C | TO_BCD_BYTE | part | d0.b in/out (register use is Orion's guess) |
+| 380 | TO_BCD | part | d0.w in/out (register use is Orion's guess) |
+| 384 | BLANK_DISPLAY | part | display off |
+| 388-3A0 | PAL_FADEOUT, PAL_FADEIN, SET_FADEIN_PAL, DMA_QUEUE, (unknown), ADD_TIME_VALUES, (unknown) | stub | |
+
+Main jump slots at `$FFFD00` (see HARDWARE.md §7): all present; defaults are
+`rte` for interrupts and traps, a red-screen halt for errors, and a VBLANK
+handler that raises IFL2.
+
+## Sub CPU: `$5F22` CDBIOS (function code in d0.w)
+
+| Code | Name | Status | Notes |
+|---|---|---|---|
+| 02 | MSCSTOP | impl | |
+| 03 / 04 | MSCPAUSEON / OFF | impl | |
+| 05 / 06 / 07 | MSCSCANFF / FR / OFF | impl | |
+| 08 / 09 | ROMPAUSEON / OFF | impl | |
+| 0A | DRVOPEN | impl | |
+| 10 | DRVINIT | part | closes tray, re-reads TOC, optional play |
+| 11 / 12 / 13 | MSCPLAY / PLAY1 / PLAYR | part | all play from the track start to the end of the disc; no stop-at-end or repeat yet |
+| 14 | MSCPLAYT | impl | |
+| 15 / 19 | MSCSEEK / SEEK1 | impl | |
+| 16 | MSCSEEKT | impl | |
+| 17 | ROMREAD | impl | sequential from a sector, no end |
+| 18 | ROMSEEK | impl | |
+| 20 | ROMREADN | impl | tested |
+| 21 | ROMREADE | part | second value taken as the last sector (inclusive) |
+| 80 | CDBCHK | impl | tested |
+| 81 | CDBSTAT | part | returns a0 = `$5E80`; the layout of the status block is Orion's own (status word, LED, raw drive status, first/last track, disc length) because the original layout is not documented in the sources used. Tested for a0 only. |
+| 82 | CDBTOCWRITE | stub | |
+| 83 | CDBTOCREAD | impl | tested |
+| 84 | CDBPAUSE | part | value stored, not used |
+| 85 / 86 | FDRSET / FDRCHG | part | FDRCHG jumps straight to the target volume |
+| 87 / 88 | CDCSTART / CDCSTARTP | impl | |
+| 89 | CDCSTOP | impl | tested |
+| 8A | CDCSTAT | impl | tested |
+| 8B | CDCREAD | impl | tested (sub CPU read destination) |
+| 8C | CDCTRN | impl | tested; 2048 bytes, a0 += $800, a1 += 4 |
+| 8D | CDCACK | impl | tested |
+| 8E-94 | SCDINIT ... SCDPQL (subcode) | stub | return carry set |
+| 95 | LEDSET | part | blinking shown as steady |
+| 96 | CDCSETMODE | part | value stored, mode 1 only |
+| 97 / 98 | WONDERREQ / WONDERCHK | stub | carry set |
+| other | | stub | carry clear |
+
+Other sub-side slots:
+
+| Addr | Name | Status | Notes |
+|---|---|---|---|
+| 5F0A | SETJMPTBL | stub | module loading not done yet |
+| 5F10 | WAITVSYNC | impl | tested |
+| 5F16 | BURAM | stub | backup RAM calls return carry set (error) |
+| 5F1C | (CDBOOT) | stub | |
+| 5F28-5F3A | USERCALL0-3 | impl | set from the SP header; 0 init, 1 main (called in a loop), 2 from INT2 |
+| 5F40-5FFA | exception, interrupt and trap slots | impl | INT2/4/5 are the BIOS's; others `rte` or halt |
+
+## Finding the calls a game makes
+
+To build the per-game list on the owner's machine: boot the game with
+Orion-CD-Bios in a Sega CD emulator that has a debugger for both CPUs,
+break on execution of `$000280-$0003A3` on the main CPU and of
+`$5F0A-$5F3F` on the sub CPU, and log d0 at each stop on `$5F22`. Record game name, region and the calls hit, then add them to the
+table above. Games that call stubbed entries are the first to fail.
