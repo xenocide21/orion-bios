@@ -19,6 +19,7 @@ programs used to check it.
 | [`gba/`](gba) | Game Boy Advance | `orion-gba-bios.bin` | 16 KB | mGBA | MIT (Cult-of-GBA BIOS based) |
 | [`lynx/`](lynx) | Atari Lynx | `orion-lynx-boot.img` | 512 B | Handy (with the included patch) | MIT |
 | [`ps2/`](ps2) | PlayStation 2 (work in progress) | `orion-ps2-bios.bin` | 4 MB | PCSX2 (libretro core) | MIT + AFL 2.0 (ps2sdk modules) |
+| [`genesis/`](genesis) | Sega CD (Mega CD), planned | `orion-cd-bios.bin` (planned) | 128 KB | not yet | MIT |
 
 ## File names emulators look for
 
