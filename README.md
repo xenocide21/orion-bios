@@ -19,7 +19,7 @@ programs used to check it.
 | [`gba/`](gba) | Game Boy Advance | `orion-gba-bios.bin` | 16 KB | mGBA | MIT (Cult-of-GBA BIOS based) |
 | [`lynx/`](lynx) | Atari Lynx | `orion-lynx-boot.img` | 512 B | Handy (with the included patch) | MIT |
 | [`ps2/`](ps2) | PlayStation 2 (work in progress) | `orion-ps2-bios.bin` | 4 MB | PCSX2 (libretro core) | MIT + AFL 2.0 (ps2sdk modules) |
-| [`genesis/`](genesis) | Sega CD (Mega CD), planned | `orion-cd-bios.bin` (planned) | 128 KB | not yet | MIT |
+| [`genesis/`](genesis) | Sega CD (Mega CD), first milestone | `orion-cd-bios.bin` | 128 KB | Genesis Plus GX, PicoDrive (Orion test disc only) | MIT |
 
 ## File names emulators look for
 
@@ -33,6 +33,7 @@ programs used to check it.
 | Game Boy Advance | `gba_bios.bin` | mGBA: "Use BIOS" on, "Skip BIOS intro" off |
 | Lynx | `lynxboot.img` | Handy only accepts Atari's ROM unless patched |
 | PlayStation 2 | any name in PCSX2's `bios` folder | select it in PCSX2's BIOS settings |
+| Sega CD / Mega CD | `bios_CD_U.bin` (also `bios_CD_E.bin`, `bios_CD_J.bin`) | Genesis Plus GX and PicoDrive |
 
 ## Building
 
@@ -41,6 +42,7 @@ Every folder has a `build.sh`. The tools needed are:
 - [WLA-DX](https://github.com/vhelin/wla-dx) for the 7800, Master System, Game Boy and Lynx files
 - clang and LLD for the PlayStation and GBA files
 - asm6f for the FDS file
+- GNU binutils for m68k (`binutils-m68k-linux-gnu`) for the Sega CD file
 - Python 3 with numpy and Pillow, for the graphics and sound generators
 - the ps2dev toolchains and ps2sdk for the PS2 BIOS (see `ps2/README.md`)
 
@@ -62,5 +64,6 @@ Orion is an independent project. It is not affiliated with, endorsed by or
 sponsored by Sony Interactive Entertainment, Nintendo, Sega, Atari or any
 other console maker. PlayStation, PS1, PS2, Game Boy, Game Boy Color, Game Boy
 Advance, Famicom Disk System, Master System, Atari 7800 and Lynx are
-trademarks of their respective owners, used here only to say which hardware
+trademarks of their respective owners (as are Sega CD, Mega CD, Mega Drive and
+Genesis), used here only to say which hardware
 each BIOS is made for. Orion includes no original console BIOS and no game.
