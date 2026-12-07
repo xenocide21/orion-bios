@@ -703,9 +703,23 @@ handoff:
 	move.w  #(0x200/4)-1, d1
 1:	move.l  d0, (a0)+
 	dbra    d1, 1b
+	bsr     z80_idle                | leave the Z80 running an idle loop, bus released
 	lea     STACK_TOP, sp
 	move.w  #0x2000, sr             | hand over with interrupts on: retail IPs never unmask them
 	jmp     0xFF0000
+
+| Retail discs request the Z80 bus and wait for the grant; a Z80 held in
+| reset never grants it. Load "di / jr $" at Z80 address 0, release the reset,
+| then release the bus.
+z80_idle:
+	move.w  #0x0100, Z80_BUSREQ
+	move.w  #0x0000, Z80_RESET
+	move.b  #0xF3, 0xA00000         | di
+	move.b  #0x18, 0xA00001         | jr $
+	move.b  #0xFE, 0xA00002
+	move.w  #0x0100, Z80_RESET
+	move.w  #0x0000, Z80_BUSREQ
+	rts
 
 | ================================================================ system calls
 stub_rts:

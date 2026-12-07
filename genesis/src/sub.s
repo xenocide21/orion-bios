@@ -349,6 +349,14 @@ wait_vsync:
 	beq   1b
 	rts
 
+| ---------------------------------------------------------------- reserved
+| Sub RAM $0500-$053F holds no code. The Japanese security code at the start of
+| retail discs takes the sub bus and writes a word to $0528 (a patch for the stock
+| boot ROM); in Orion's ROM that word must land on filler, not on code.
+	.org    0x500
+reserved_jp:
+	.space  0x40
+
 | ---------------------------------------------------------------- interrupts
 int2:
 	movem.l d0-d7/a0-a6, -(sp)
@@ -1171,11 +1179,18 @@ fn_cdbstat:
 | led.w, cdd_status[20] (BP0 status, BP1 report, BP2 disk control, BP3 track,
 | BP4-7 absolute time BCD, BP8-11 relative time BCD, BP12 first track, BP13 last
 | track, BP14 drive version, BP15 flags), volume.l, header.l.
+	move.l  a1, -(sp)
 	lea     CDSTAT, a0
 	moveq   #0, d0
 	move.b  cdd_stat, d0
-	move.b  bstat_map(pc,d0.w), d0
-	lsl.w   #8, d0
+	lea     bstat_map, a1
+	move.b  0(a1,d0.w), d0
+	cmpi.b  #0x20, d0               | drive idles in its TOC state after a TOC read:
+	bne     2f                      | that is "reading TOC" only while Orion reads it,
+	tst.b   toc_busy                | otherwise "TOC read, stopped" ($0000)
+	bne     2f
+	moveq   #0, d0
+2:	lsl.w   #8, d0
 	tst.b   cdd_qflag
 	beq   1f
 	ori.w   #0x8000, d0             | command still pending
@@ -1194,6 +1209,7 @@ fn_cdbstat:
 	clr.l   20(a0)
 	move.l  #0x04000400, 24(a0)     | master volume, volume
 	clr.l   28(a0)
+	movea.l (sp)+, a1
 	andi.b  #0xFE, ccr
 	rts
 

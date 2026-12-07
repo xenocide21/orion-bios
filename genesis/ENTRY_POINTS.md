@@ -136,3 +136,8 @@ Orion-CD-Bios in a Sega CD emulator that has a debugger for both CPUs,
 break on execution of `$000280-$0003A3` on the main CPU and of
 `$5F0A-$5F3F` on the sub CPU, and log d0 at each stop on `$5F22`. Record game name, region and the calls hit, then add them to the
 table above. Games that call stubbed entries are the first to fail.
+
+### Sub RAM reserved for retail patches
+
+`$0500-$053F` holds no code. Japanese retail security code writes `$6006` (`bra.s +6`) to `$0528` with the sub bus held.
+
