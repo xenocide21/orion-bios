@@ -193,7 +193,8 @@ wait_go:
 	clr.b   boot_audio
 	bsr     pcm_silence
 	move.w  #0x2000, sr
-	move.w  #ST_ACK, GA_STAT
+	move.b  #0x05, GA_MEMMODE       | hand over in 1M mode with RET set, as a real BIOS
+	move.w  #ST_ACK, GA_STAT        | does (Road Avenger swaps banks and needs it)
 1:	tst.w   GA_CMD
 	bne   1b
 	lea     GA_STAT, a0             | leave clean comm registers for the disc
@@ -336,9 +337,8 @@ sub_halt:
 
 | SETJMPTBL: module loading is not implemented in this milestone
 setjmptbl:
-	rts
+	jmp     setjmptbl_body          | see setjmptbl_body
 
-| BURAM: backup RAM calls are not implemented in this milestone (carry set = error)
 buram:
 	jmp     brm_entry               | backup RAM calls: see brm_entry and brm.c
 
@@ -929,20 +929,84 @@ cdc_read:
 	andi.b  #0xFE, ccr
 	rts
 
+| SETJMPTBL: a1 -> module header, a0 -> first jump slot to fill (for example
+| USERCALL0 at $5F28, or TRAP0 at $5FA0). Header: name (11 bytes), flag (byte),
+| version.w, type.w, link.l (+$10, offset of the next module from this header,
+| 0 = none), size.l, start.l (+$18, offset of the entry table or start code).
+| The name must begin "MAIN" or carry "SYS", "SUB" or "DAT" at byte 8.
+| Flag 0: each word of the entry table (offset from the table, 0 ends it)
+| becomes a "jmp" in the next 6-byte slot. Flag set: the start code is called
+| first and the table is installed only if it returns carry set.
+| Returns carry clear, or carry set if a header is not a module. Uses a2.
+setjmptbl_body:
+	movem.l d0-d1/a1/a3, -(sp)
+1:	cmpi.l  #0x4D41494E, (a1)        | "MAIN"
+	beq   3f
+	moveq   #0, d0
+	move.b  8(a1), d0
+	lsl.l   #8, d0
+	move.b  9(a1), d0
+	lsl.l   #8, d0
+	move.b  10(a1), d0              | d0 = bytes 8-10
+	cmpi.l  #0x00535953, d0         | "SYS"
+	beq   3f
+	cmpi.l  #0x00535542, d0         | "SUB"
+	beq   3f
+	cmpi.l  #0x00444154, d0         | "DAT"
+	beq   3f
+	movem.l (sp)+, d0-d1/a1/a3
+	ori.b   #0x01, ccr
+	rts
+3:	movea.l a1, a2
+	adda.l  0x18(a1), a2            | a2 -> entry table / start code
+	tst.b   11(a1)
+	beq   4f
+	movem.l d0-d1/a0-a2, -(sp)
+	jsr     (a2)
+	movem.l (sp)+, d0-d1/a0-a2      | (movem keeps the carry from the call)
+	bcc   6f
+4:	movea.l a2, a3
+5:	move.w  (a3)+, d1
+	beq   6f
+	move.w  #0x4EF9, (a0)+
+	lea     (a2,d1.w), a2
+	move.l  a2, (a0)+
+	suba.w  d1, a2
+	bra   5b
+6:	move.l  0x10(a1), d0            | linked module
+	beq   7f
+	adda.l  d0, a1
+	bra   1b
+7:	movem.l (sp)+, d0-d1/a1/a3
+	andi.b  #0xFE, ccr
+	rts
+
 | CDCTRN: a0 -> 2048 bytes, a1 -> 4-byte header (sub CPU read mode)
+| Gives up quickly when no data comes (a real BIOS does too: Rebel Assault
+| flushes the decoder with CDCTRN/CDCACK after CDCSTOP and expects it to return).
 cdc_trn:
 	movem.l d0-d1, -(sp)
 	move.w  #1023, d1
-1:	move.l  #200000, d0
+	moveq   #64, d0                 | first word: 64 checks ~450 cycles apart (~2 ms);
+1:	btst    #6, GA_CDCMODE          | spaced so emulators do not take it for a poll loop
+	bne   3f
+	swap    d1
+	move.w  #44, d1
+4:	dbra    d1, 4b
+	swap    d1
+	subq.l  #1, d0
+	bne   1b
+	bra   5f
 2:	btst    #6, GA_CDCMODE          | DSR: a word is ready
 	bne   3f
 	subq.l  #1, d0
 	bne   2b
-	movem.l (sp)+, d0-d1
+5:	movem.l (sp)+, d0-d1
 	ori.b   #0x01, ccr
 	rts
 3:	move.w  GA_CDCHOST, (a0)+
-	dbra    d1, 1b
+	move.l  #0x800, d0              | later words follow within microseconds
+	dbra    d1, 2b
 	move.l  last_hdr, (a1)+
 	movem.l (sp)+, d0-d1
 	andi.b  #0xFE, ccr

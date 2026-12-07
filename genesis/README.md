@@ -100,7 +100,8 @@ Needs GNU binutils for m68k (Debian/Ubuntu: `binutils-m68k-linux-gnu`; set
 `CROSS=` for another prefix) and Python 3 with numpy and Pillow. The build is
 reproducible: the same sources give the same SHA-256.
 
-`src/brm_gen.s` is generated from `src/brm.c` by `gen_brm.sh` and committed, so
+`src/brm_gen.s` and `src/vdpgfx_gen.s` are generated from `src/brm.c` and
+`src/vdpgfx.c` by `gen_brm.sh` and committed, so
 the normal build needs only binutils. Regenerating it needs `gcc-m68k-linux-gnu`.
 
 ## License

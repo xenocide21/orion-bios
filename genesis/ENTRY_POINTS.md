@@ -46,12 +46,15 @@ Every one of these passed in Genesis Plus GX and PicoDrive (TEST_RESULTS.md).
 | 2B8 | VDP_FILL_CLEAR | impl | |
 | 2BC | DMA_FILL_CLEAR | part | done without DMA |
 | 2C0 | DMA_FILL | part | done without DMA |
-| 2C4-2D4 | LOAD_MAP, LOAD_MAP_TEMPLATE, PLANE_FILL, DMA_XFER, DMA_XFER_WORD_RAM | stub | |
+| 2C4 / 2C8 | LOAD_MAP / LOAD_MAP_TEMPLATE | impl | d0.l VDP command, d1.w width-1, d2.w height-1, a1 -> words (2C8: bytes, d3 high byte as template). Row step from the plane width in cached register $10. Tested with Dark Wizard. |
+| 2CC | PLANE_FILL | impl | as LOAD_MAP, d3.w written everywhere |
+| 2D0 / 2D4 | DMA_XFER / DMA_XFER_WORD_RAM | part | d0.l VDP command, d1.l source, d2.w words; copied by the CPU instead of DMA |
 | 2D8 | VDP_DISP_ENABLE | impl | |
 | 2DC | VDP_DISP_DISABLE | impl | |
 | 2E0, 2E4 | LOAD_PAL, LOAD_PAL_UPDATE | stub | |
 | 2E8 | COPY_PAL | impl | `$FFFB80` -> CRAM |
-| 2EC-2F4 | GFX_DECOMP, GFX_DECOMP_RAM, PROCESS_ENTITIES | stub | |
+| 2EC / 2F0 | GFX_DECOMP / GFX_DECOMP_RAM | impl | Nemesis data at a1 to the VDP (address set by the caller) or to a2. Decoder written from the public format description (`src/vdpgfx.c`). Tested with Dark Wizard. |
+| 2F4 | PROCESS_ENTITIES | stub | |
 | 2F8 | CLEAR_RAM | part | a0 = start, d7 = longs |
 | 2FC, 300 | (unknown), DISP_SPROBJ | stub | |
 | 304 | VBLANK_WAIT | impl | d0 = flags |
@@ -109,8 +112,8 @@ handler that raises IFL2.
 | 87 / 88 | CDCSTART / CDCSTARTP | impl | |
 | 89 | CDCSTOP | impl | tested |
 | 8A | CDCSTAT | impl | tested |
-| 8B | CDCREAD | impl | tested (sub CPU read destination) |
-| 8C | CDCTRN | impl | tested; 2048 bytes, a0 += $800, a1 += 4 |
+| 8B | CDCREAD | impl | tested (sub CPU read destination); leaves the destination the game set |
+| 8C | CDCTRN | impl | tested; 2048 bytes, a0 += $800, a1 += 4. Returns carry set after about 2 ms when no data comes (Rebel Assault flushes with it after CDCSTOP); the checks are spaced so emulators do not idle the CPU as a poll loop. |
 | 8D | CDCACK | impl | tested |
 | 8E-94 | SCDINIT ... SCDPQL (subcode) | stub | return carry set |
 | 95 | LEDSET | part | blinking shown as steady |
@@ -122,7 +125,7 @@ Other sub-side slots:
 
 | Addr | Name | Status | Notes |
 |---|---|---|---|
-| 5F0A | SETJMPTBL | stub | module loading not done yet |
+| 5F0A | SETJMPTBL | impl | a1 -> module header, a0 -> first slot. Fills one `jmp` slot per entry-table word; flag byte set: calls the start code first and installs only on carry set; follows the link at +$10. Behaviour from the megadev notes. Tested with Dark Wizard (loads a second sub module and re-points USERCALL0-2). |
 | 5F10 | WAITVSYNC | impl | tested |
 | 5F16 | BURAM | impl | d0 0-8: BRMINIT, BRMSTAT, BRMSERCH, BRMREAD, BRMWRITE, BRMDEL, BRMFORMAT, BRMDIR, BRMVERIFY on the 8 KB internal backup RAM. On-disk format and ECC from Ian Karlsson's MIT `buram` tool (`src/brm.c`, `LICENSE.buram`). Unformatted RAM is formatted at boot. Tested with Sonic CD (US): after boot the backup RAM is byte-identical to the one a real BIOS leaves. Cartridge RAM is not supported. |
 | 5F1C | (CDBOOT) | stub | |
@@ -141,6 +144,12 @@ table above. Games that call stubbed entries are the first to fail.
 
 `$0500-$053F` holds no code. Japanese retail security code writes `$6006` (`bra.s +6`) to `$0528` with the sub bus held.
 
+
+### Handover state
+
+The SP starts with Word RAM in 1M mode and RET set (`$FF8003` = `$05`), as a
+real BIOS leaves it; Road Avenger's main program swaps 1M banks and copies
+stale data without it.
 
 ### Main RAM slots and crash dumps
 

@@ -19,6 +19,7 @@ ap.add_argument('--watchdog', type=float, default=0)
 ap.add_argument('--every', type=int, default=0)
 ap.add_argument('--log', action='store_true')
 ap.add_argument('--opt', action='append', default=[])
+ap.add_argument('--press', action='append', default=[], help='FROM-TO:ID, libretro joypad id held on port 0 (START=3, A=8, B=0, C=1)')
 a = ap.parse_args()
 os.makedirs(a.out, exist_ok=True)
 
@@ -116,7 +117,11 @@ print('load_game', bool(ok))
 av = AV(); core.retro_get_system_av_info(C.byref(av))
 print('fps %.3f rate %.0f' % (av.timing.fps, av.timing.sample_rate))
 shots = set(int(x) for x in a.shots.split(',') if x)
+presses = []
+for spec in a.press:
+    r, i = spec.split(':'); lo, hi = r.split('-'); presses.append((int(lo), int(hi), int(i)))
 for f in range(1, a.frames + 1):
+    pressed.clear(); pressed.update(i for lo, hi, i in presses if lo <= f <= hi)
     core.retro_run()
     if (f in shots or (a.every and f % a.every == 0)) and last[0] is not None:
         last[0].save(os.path.join(a.out, 'f%05d.png' % f))

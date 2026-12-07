@@ -20,7 +20,8 @@ ${CROSS}as -m68000 -o build/brm.o src/brm_gen.s
 ${CROSS}ld --no-warn-rwx-segments -T src/sub.ld -o build/sub.elf build/sub.o build/brm.o
 ${CROSS}objcopy -O binary build/sub.elf build/sub.bin
 ${CROSS}as $ASFLAGS -o build/main.o src/main.s
-${CROSS}ld --no-warn-rwx-segments -T src/main.ld -o build/main.elf build/main.o
+${CROSS}as -m68000 -o build/vdpgfx.o src/vdpgfx_gen.s
+${CROSS}ld --no-warn-rwx-segments -T src/main.ld -o build/main.elf build/main.o build/vdpgfx.o
 ${CROSS}objcopy -O binary build/main.elf build/main.bin
 python3 - build/main.bin "$OUT" <<'PY'
 import sys

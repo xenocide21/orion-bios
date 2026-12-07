@@ -143,18 +143,18 @@ jt_base:
 	bra.w   bios_vdp_fill_clear | 2B8
 	bra.w   bios_vdp_fill_clear | 2BC dma fill clear (done without DMA)
 	bra.w   bios_vdp_fill       | 2C0 dma fill (done without DMA)
-	bra.w   stub_rts            | 2C4 load map
-	bra.w   stub_rts            | 2C8 load map template
-	bra.w   stub_rts            | 2CC plane fill
-	bra.w   stub_rts            | 2D0 dma xfer
-	bra.w   stub_rts            | 2D4 dma xfer word ram
+	bra.w   bios_load_map       | 2C4 load map
+	bra.w   bios_load_map_tmpl  | 2C8 load map template
+	bra.w   bios_plane_fill     | 2CC plane fill
+	bra.w   bios_dma_xfer       | 2D0 dma xfer (done without DMA)
+	bra.w   bios_dma_xfer       | 2D4 dma xfer word ram (done without DMA)
 	bra.w   bios_disp_on        | 2D8
 	bra.w   bios_disp_off       | 2DC
 	bra.w   stub_rts            | 2E0 load pal
 	bra.w   stub_rts            | 2E4 load pal update
 	bra.w   bios_copy_pal       | 2E8
-	bra.w   stub_rts            | 2EC gfx decomp
-	bra.w   stub_rts            | 2F0 gfx decomp ram
+	bra.w   bios_gfx_decomp     | 2EC gfx decomp (Nemesis -> VDP)
+	bra.w   bios_gfx_decomp_ram | 2F0 gfx decomp ram (Nemesis -> RAM)
 	bra.w   stub_rts            | 2F4 process entities
 	bra.w   bios_clear_ram      | 2F8
 	bra.w   stub_rts            | 2FC
@@ -937,6 +937,65 @@ bios_clear_tables:
 vdp_default_list:
 	.word   0x8004, 0x8124, 0x9011, 0x8B00, 0x8C81, 0x8328, 0x8230, 0x8407
 	.word   0x855C, 0x8D2F, 0x8700, 0x8A00, 0x8F02, 0x9100, 0x9200, 0
+
+| ---------------------------------------------------------------- graphics calls (C code in vdpgfx.c)
+| All registers are preserved. C arguments are pushed right to left as longs.
+| d0.l VDP command, d1.w width-1, d2.w height-1, a1 -> map words
+bios_load_map:
+	movem.l d0-d3/a0-a1, -(sp)
+	pea     VDP_CACHE
+	clr.l   -(sp)                   | mode 0: words
+	clr.l   -(sp)
+	bra.s   1f
+| as LOAD_MAP with bytes; d3.w template (its high byte goes on every entry)
+bios_load_map_tmpl:
+	movem.l d0-d3/a0-a1, -(sp)
+	pea     VDP_CACHE
+	pea     1.w                     | mode 1: bytes + template
+	move.l  d3, -(sp)
+	bra.s   1f
+| d0.l VDP command, d1.w width-1, d2.w height-1, d3.w value
+bios_plane_fill:
+	movem.l d0-d3/a0-a1, -(sp)
+	pea     VDP_CACHE
+	pea     2.w                     | mode 2: fill
+	move.l  d3, -(sp)
+1:	move.l  a1, -(sp)
+	move.l  d2, -(sp)
+	move.l  d1, -(sp)
+	move.l  d0, -(sp)
+	jsr     map_write
+	lea     28(sp), sp
+	movem.l (sp)+, d0-d3/a0-a1
+	rts
+| d0.l VDP command, d1.l source, d2.w length in words
+bios_dma_xfer:
+	movem.l d0-d1/a0-a1, -(sp)
+	move.l  d2, -(sp)
+	move.l  d1, -(sp)
+	move.l  d0, -(sp)
+	jsr     vdp_xfer
+	lea     12(sp), sp
+	movem.l (sp)+, d0-d1/a0-a1
+	rts
+| a1 -> Nemesis data; the VDP address must already be set
+bios_gfx_decomp:
+	movem.l d0-d1/a0-a1, -(sp)
+	clr.l   -(sp)
+	move.l  a1, -(sp)
+	jsr     nem_decode
+	addq.l  #8, sp
+	movem.l (sp)+, d0-d1/a0-a1
+	rts
+| a1 -> Nemesis data, a2 -> output buffer
+bios_gfx_decomp_ram:
+	movem.l d0-d1/a0-a1, -(sp)
+	move.l  a2, -(sp)
+	move.l  a1, -(sp)
+	jsr     nem_decode
+	addq.l  #8, sp
+	movem.l (sp)+, d0-d1/a0-a1
+	rts
 
 bios_default_vdp:
 	move.l  a1, -(sp)
