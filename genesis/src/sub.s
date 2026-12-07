@@ -374,6 +374,7 @@ int4_cdd:
 	move.b  d1, (a1)+
 	dbra    d0, 1b
 	addq.l  #1, cdd_ticks
+	bsr     cdd_shadow              | keep track number and play times up to date
 	tst.b   cdd_qflag
 	bne   4f
 	tst.b   rd_reseek               | re-seek once the queue has drained
@@ -391,7 +392,16 @@ int4_cdd:
 	bsr     cdd_copy_q
 	bra   4f
 3:	lea     cmd_status(pc), a0      | nothing queued: ask for the status
-	bsr   cdd_send
+	tst.b   toc_busy                | a TOC request needs its report type to stay put
+	bne     6f
+	lea     rotq, a0                | otherwise rotate reports: abs time, rel time, track
+	move.b  #2, (a0)
+	move.b  rot_idx, 3(a0)
+	addq.b  #1, rot_idx
+	cmpi.b  #3, rot_idx
+	blo     6f
+	clr.b   rot_idx
+6:	bsr   cdd_send
 	bra   5f
 4:	lea     cdd_q, a0
 	clr.b   cdd_qflag
@@ -543,6 +553,11 @@ read_toc:
 
 | d1 = subcommand, d2 = track (binary) -> CDD status holds the reply; carry set on timeout
 toc_request:
+	st      toc_busy
+	bsr     toc_request_body
+	sf      toc_busy
+	rts
+toc_request_body:
 	movem.l d1-d4/a0, -(sp)
 	lea     tocq, a0
 	move.b  #2, (a0)
@@ -1152,27 +1167,76 @@ fn_cdbchk:
 
 | CDSTAT ($5E80), Orion layout (see ENTRY_POINTS.md): status, LED, raw CDD status, TOC summary
 fn_cdbstat:
+| Layout per the BIOS manual and megadev's struct BiosStatus: bios_status.w,
+| led.w, cdd_status[20] (BP0 status, BP1 report, BP2 disk control, BP3 track,
+| BP4-7 absolute time BCD, BP8-11 relative time BCD, BP12 first track, BP13 last
+| track, BP14 drive version, BP15 flags), volume.l, header.l.
 	lea     CDSTAT, a0
 	moveq   #0, d0
 	move.b  cdd_stat, d0
+	move.b  bstat_map(pc,d0.w), d0
 	lsl.w   #8, d0
 	tst.b   cdd_qflag
 	beq   1f
-	ori.w   #0x8000, d0
+	ori.w   #0x8000, d0             | command still pending
 1:	move.w  d0, (a0)
 	move.w  led_mode, 2(a0)
-	lea     cdd_stat, a1
-	moveq   #0, d1
-1:	move.b  (a1)+, 4(a0,d1.w)
-	addq.w  #1, d1
-	cmpi.w  #10, d1
-	blo   1b
-	move.b  toc_first, 0x10(a0)
-	move.b  toc_last, 0x11(a0)
-	move.l  toc_leadout, d0
-	bsr     lba_to_bcd
-	move.l  d0, 0x12(a0)
+	move.b  cdd_stat, 4(a0)
+	move.b  cdd_stat+1, 5(a0)
+	clr.b   6(a0)
+	move.b  cur_track, 7(a0)
+	move.l  abs_time, 8(a0)
+	move.l  rel_time, 12(a0)
+	move.b  toc_first, 16(a0)
+	move.b  toc_last, 17(a0)
+	clr.b   18(a0)
+	move.b  cur_flags, 19(a0)
+	clr.l   20(a0)
+	move.l  #0x04000400, 24(a0)     | master volume, volume
+	clr.l   28(a0)
 	andi.b  #0xFE, ccr
+	rts
+
+| drive status code -> BIOS status (high byte): stop 00, play 01, seek 08,
+| scan 03, pause 05, tray open 40, reading TOC 20, no disc 10
+bstat_map:
+	.byte 0x00,0x01,0x08,0x03,0x05,0x40,0x00,0x00
+	.byte 0x00,0x20,0x00,0x10,0x10,0x00,0x10,0x00
+	.even
+
+| INT4: store the reports the drive sends (cdd_stat, 10 nibbles)
+cdd_shadow:
+	movem.l d0-d1/a0, -(sp)
+	lea     cdd_stat, a0
+	move.b  1(a0), d0               | report type
+	beq     1f
+	cmpi.b  #1, d0
+	beq     2f
+	cmpi.b  #2, d0
+	bne     9f
+	move.b  2(a0), d0               | track number, BCD tens/units -> binary
+	mulu.w  #10, d0
+	add.b   3(a0), d0
+	move.b  d0, cur_track
+	bra     9f
+1:	bsr     shadow_time
+	move.l  d0, abs_time
+	move.b  8(a0), cur_flags
+	bra     9f
+2:	bsr     shadow_time
+	move.l  d0, rel_time
+9:	movem.l (sp)+, d0-d1/a0
+	rts
+| a0 -> cdd_stat; nibbles 2-7 = mm ss ff -> d0.l = $mmssff00 (BCD)
+shadow_time:
+	moveq   #0, d0
+	moveq   #2, d1
+1:	lsl.l   #4, d0
+	or.b    0(a0,d1.w), d0
+	addq.w  #1, d1
+	cmpi.w  #8, d1
+	blo     1b
+	lsl.l   #8, d0
 	rts
 
 | d1.w track -> d0.l = BCD mm ss ff tt, d1.b = $FF data / $00 audio (d0 low byte 0 on error)
@@ -1406,6 +1470,14 @@ toc_type:    .space 100
 toc_first:   .space 1
 toc_last:    .space 1
 cdd_qflag:   .space 1
+toc_busy:    .space 1
+rot_idx:     .space 1
+cur_track:   .space 1
+cur_flags:   .space 1
+	.even
+abs_time:    .space 4
+rel_time:    .space 4
+rotq:        .space 10
 rd_active:   .space 1
 rd_reseek:   .space 1
 rd_pausereq: .space 1

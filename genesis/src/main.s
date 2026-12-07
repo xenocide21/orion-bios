@@ -177,10 +177,10 @@ jt_base:
 	bra.w   bios_comm_sync      | 344
 	bra.w   stub_rts            | 348
 	bra.w   stub_rts            | 34C
-	bra.w   stub_rts            | 350
-	bra.w   stub_rts            | 354
-	bra.w   stub_rts            | 358
-	bra.w   stub_rts            | 35C
+	bra.w   bios_set_comcmd01   | 350
+	bra.w   bios_set_comcmd45   | 354
+	bra.w   bios_set_comcmd67   | 358
+	bra.w   bios_set_comcmd23   | 35C
 	bra.w   bios_ifl2           | 360
 	bra.w   stub_rts            | 364 logo: none in a clean-room ROM, returns at once
 	bra.w   bios_set_vblank     | 368
@@ -669,7 +669,7 @@ handoff:
 	dbra    d0, 1b
 	move.l  WORDRAM_MAIN+0x30, d0   | IP offset: if it is not the usual $800,
 	cmpi.l  #0x800, d0              | copy the IP from there to $FF0600
-	beq   3f
+	bls   3f                      | $800 or lower: the IP already follows $200 in place
 	move.l  WORDRAM_MAIN+0x34, d1
 	cmpi.l  #0x7A00, d1
 	bls   1f
@@ -704,6 +704,7 @@ handoff:
 1:	move.l  d0, (a0)+
 	dbra    d1, 1b
 	lea     STACK_TOP, sp
+	move.w  #0x2000, sr             | hand over with interrupts on: retail IPs never unmask them
 	jmp     0xFF0000
 
 | ================================================================ system calls
@@ -731,6 +732,28 @@ bios_vblank:
 	clr.b   VB_FLAGS
 	movem.l (sp)+, d0-d7/a0-a6
 	rte
+
+| 350/354/358/35C: d0.w and d1.w -> one pair of command word caches.
+| Orion's reading of how a retail disc uses them (Final Fight CD): its sub program
+| takes raw CD BIOS codes from words 0-1 (sent with $350), game commands from
+| words 2-3 (sent with $35C) and sound commands from words 6-7 (sent with $358).
+| $354 -> words 4-5 is inferred by elimination and unverified.
+bios_set_comcmd01:
+	move.w  d0, COMCMD_C
+	move.w  d1, COMCMD_C+2
+	rts
+bios_set_comcmd45:
+	move.w  d0, COMCMD_C+8
+	move.w  d1, COMCMD_C+10
+	rts
+bios_set_comcmd67:
+	move.w  d0, COMCMD_C+12
+	move.w  d1, COMCMD_C+14
+	rts
+bios_set_comcmd23:
+	move.w  d0, COMCMD_C+4
+	move.w  d1, COMCMD_C+6
+	rts
 
 bios_set_vblank:
 	move.l  a1, SLOT_L6+2
@@ -952,21 +975,56 @@ bios_clear_comm:
 	rts
 
 bios_comm_sync:
-	bset    #0, GA_MAIN
-bios_comm_sync_noint:
-	movem.l d0/a0-a1, -(sp)
-	lea     COMCMD_C, a0
+	move.b  GA_M_FLAGSUB, -(sp)     | sub flags before this frame's INT2
+	bset    #0, GA_MAIN             | IFL2: the sub CPU's INT2 routine runs now
+	bsr     comm_sync_body
+	addq.l  #2, sp
+	rts
+bios_comm_sync_noint:                   | caller already raised IFL2
+	move.b  GA_M_FLAGSUB, -(sp)
+	bsr     comm_sync_body
+	addq.l  #2, sp
+	rts
+
+| 4(sp).b = sub flags sampled before IFL2.
+| Handshake, after megadev main_bios.md (BIOS_COMM_SYNC): when sub bit 0 is set,
+| set main bit 0, flip main bit 1, wait until the sub's INT2 routine has run
+| (Orion detects that as a change in sub bit 1, so a one-frame slip in the bit
+| phase cannot let a command be overwritten before the sub reads it), then
+| copy the command cache to the registers and the status registers to the cache.
+comm_sync_body:
+	movem.l d0-d2/a0-a1, -(sp)
+	move.b  4+20(sp), d2            | sampled sub flags
+	btst    #0, d2
+	beq     3f
+	bset    #0, GA_M_FLAGMAIN
+	bchg    #1, GA_M_FLAGMAIN
+	move.w  #3000, d1               | timeout (Orion's own), well under one frame
+1:	move.b  GA_M_FLAGSUB, d0
+	eor.b   d2, d0
+	btst    #1, d0
+	bne     2f
+	dbra    d1, 1b
+	bra     4f                      | timed out: leave the caches alone this frame
+2:	lea     COMCMD_C, a0            | send each command once, then clear its cache
+	lea     GA_M_CMD, a1
+	moveq   #7, d0
+1:	move.w  (a0), (a1)+
+	clr.w   (a0)+
+	dbra    d0, 1b
+	bra     5f
+3:	lea     COMCMD_C, a0
 	lea     GA_M_CMD, a1
 	moveq   #7, d0
 1:	move.w  (a0)+, (a1)+
 	dbra    d0, 1b
-	lea     GA_M_STAT, a0
+5:	lea     GA_M_STAT, a0
 	lea     COMSTAT_C, a1
 	moveq   #7, d0
 1:	move.w  (a0)+, (a1)+
 	dbra    d0, 1b
-	move.b  GA_M_FLAGSUB, COMFLG_S
-	movem.l (sp)+, d0/a0-a1
+4:	move.b  GA_M_FLAGSUB, COMFLG_S
+	movem.l (sp)+, d0-d2/a0-a1
 	rts
 
 | d0.b (0..99) -> d0.b packed BCD

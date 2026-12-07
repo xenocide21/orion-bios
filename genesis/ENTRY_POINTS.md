@@ -33,7 +33,7 @@ Every one of these passed in Genesis Plus GX and PicoDrive (TEST_RESULTS.md).
 | 284 | RESET | impl | restarts the boot ROM |
 | 288 | INIT | stub | undocumented |
 | 28C | INIT_SP | stub | undocumented |
-| 290 | VBLANK_HANDLER | part | IFL2, comm register sync (without the flag handshake), palette cache copy, user call `$FFFDA8` when bit 1 of `$FFFE26`, counter `$FFFE27`, pad read |
+| 290 | VBLANK_HANDLER | part | IFL2, comm register sync (with the flag handshake, see 344), palette cache copy, user call `$FFFDA8` when bit 1 of `$FFFE26`, counter `$FFFE27`, pad read |
 | 294 | SET_HBLANK | impl | a1 -> `$FFFD0E`, gate array HINT vector -> `$FFFD0C` |
 | 298 | READ_JOYPAD | part | 3-button pads only; bit order S A C B R L D U is Orion's choice |
 | 29C | DETECT_CONTROLLER | part | always reports a joypad (`$0D`) |
@@ -63,8 +63,12 @@ Every one of these passed in Genesis Plus GX and PicoDrive (TEST_RESULTS.md).
 | 338 | PRNG_MOD | impl | d0 = modulus |
 | 33C | PRNG | impl | 16-bit LFSR, value at `$FFFE2A` |
 | 340 | CLEAR_COMM | impl | |
-| 344 | COMM_SYNC | part | copies caches without the flag handshake |
-| 348-35C | (comm / unknown) | stub | |
+| 344 | COMM_SYNC | impl | IFL2, then the flag handshake when sub bit 0 is set: main bit 0 set, main bit 1 flipped, wait (Orion timeout) for the sub's INT2 routine to flip sub bit 1, then command cache -> registers (cache cleared, so each command is sent once) and status registers -> cache. Without sub bit 0: plain copy. Tested with Final Fight CD. |
+| 348-34C | (comm / unknown) | stub | |
+| 350 | SET_COMCMD0_1 | impl | d0.w, d1.w -> command words 0-1 cache. Final Fight CD sends raw CD BIOS codes this way. |
+| 354 | SET_COMCMD4_5 | impl | d0.w, d1.w -> command words 4-5 cache. Inferred by elimination, unverified. |
+| 358 | SET_COMCMD6_7 | impl | d0.w, d1.w -> command words 6-7 cache. Final Fight CD sends sound commands this way. |
+| 35C | SET_COMCMD2_3 | impl | d0.w, d1.w -> command words 2-3 cache. Final Fight CD sends game commands this way. |
 | 360 | TRIGGER_IFL2 | impl | |
 | 364 | SEGA_LOGO | stub | **called by retail security code**; Orion shows no logo and returns |
 | 368 | SET_VBLANK | impl | a1 -> `$FFFD08` |
@@ -97,7 +101,7 @@ handler that raises IFL2.
 | 20 | ROMREADN | impl | tested |
 | 21 | ROMREADE | part | second value taken as the last sector (inclusive) |
 | 80 | CDBCHK | impl | tested |
-| 81 | CDBSTAT | part | returns a0 = `$5E80`; the layout of the status block is Orion's own (status word, LED, raw drive status, first/last track, disc length) because the original layout is not documented in the sources used. Tested for a0 only. |
+| 81 | CDBSTAT | impl | returns a0 = `$5E80`, 32 bytes, layout per the BIOS manual and megadev `struct BiosStatus`: bios_status.w (stop $0000, play $0100, scan $0300, pause $0500, seek $0800, no disc $1000, reading TOC $2000, tray open $4000; $8000 while a drive command is pending), led.w, drive status BP0-15 (track at +7, absolute time at +8, relative time at +12, first/last track at +16/+17), volume.l, header.l. Track and times come from drive reports that INT4 requests in rotation. Status codes for seek and scan are Orion's reading of a partly unreadable manual page. Tested with Final Fight CD. |
 | 82 | CDBTOCWRITE | stub | |
 | 83 | CDBTOCREAD | impl | tested |
 | 84 | CDBPAUSE | part | value stored, not used |
