@@ -65,7 +65,8 @@
 	.equ SLOT_PRIV,  SYS_VECTORS+0x9C
 	.equ SLOT_TRACE, SYS_VECTORS+0xA2
 	.equ SLOT_VUSER, SYS_VECTORS+0xA8
-	.equ NUM_SLOTS,  29
+	.equ SLOT_BRAMCART, SYS_VECTORS+0xAE  | main CPU backup RAM cartridge calls (megadev BRAM_CART)
+	.equ NUM_SLOTS,  30
 
 	.equ OUTRO_AT,   330           | earliest frame for the fade-out (5.5 s)
 	.equ NODISC_AT,  480           | "INSERT A GAME DISC" after 8 s
@@ -265,6 +266,29 @@ default_vint:
 	clr.b   VB_FLAGS
 	rte
 
+| slot stubs: push the slot number (0-28, see SLOT_* offsets / 6), then halt
+exc_stubs:
+	.irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29
+	move.w  #\n, -(sp)
+	bra.w   exc_dump
+	.endr
+
+| crash dump at $FFFFFFC0: "ORXC", slot.w, then the 26 bytes above it on the stack
+| (the exception frame: for bus/address errors 14 bytes, otherwise SR.w + PC.l)
+exc_dump:
+	move.w  #0x2700, sr
+	move.l  a0, -(sp)
+	lea     0xFFFFFFC0, a0
+	move.l  #0x4F525843, (a0)+          | "ORXC"
+	move.w  4(sp), (a0)+                | slot
+	move.l  6(sp), (a0)+
+	move.l  10(sp), (a0)+
+	move.l  14(sp), (a0)+
+	move.l  18(sp), (a0)+
+	move.l  22(sp), (a0)+
+	move.l  26(sp), (a0)+
+	move.w  30(sp), (a0)+
+	movea.l (sp)+, a0
 exc_halt:
 	move.w  #0x2700, sr
 	move.l  #0xC0000000, VDP_CTRL   | dark red backdrop
@@ -275,14 +299,17 @@ exc_halt:
 init_slots:
 	lea     SYS_VECTORS, a0
 	moveq   #NUM_SLOTS-1, d0
-1:	move.w  #0x4EF9, (a0)+
-	move.l  #exc_halt, (a0)+
+	lea     exc_stubs, a1               | each slot gets its own stub, so a crash
+1:	move.w  #0x4EF9, (a0)+              | dump shows which slot was taken
+	move.l  a1, (a0)+
+	addq.l  #8, a1
 	dbra    d0, 1b
 	move.l  #_start, SLOT_RESET+2
 	move.l  #default_vint, SLOT_L6+2
 	move.l  #int_rte, SLOT_L4+2
 	move.l  #int_rte, SLOT_L2+2
 	move.l  #stub_rts, SLOT_VUSER+2
+	move.l  #bramcart_none, SLOT_BRAMCART+2
 	lea     SLOT_TRAP0+2, a0
 	moveq   #15, d0
 1:	move.l  #int_rte, (a0)
@@ -719,6 +746,15 @@ z80_idle:
 	move.b  #0xFE, 0xA00002
 	move.w  #0x0100, Z80_RESET
 	move.w  #0x0000, Z80_BUSREQ
+	rts
+
+| $FFFDAE: backup RAM cartridge calls. Orion has no cartridge support yet, so
+| every call reports "no RAM present": carry set, d0 = 0, d1 = 0 (BRMINIT status
+| 0). Games then use the internal backup RAM through the sub CPU.
+bramcart_none:
+	moveq   #0, d0
+	moveq   #0, d1
+	ori.b   #0x01, ccr
 	rts
 
 | ================================================================ system calls

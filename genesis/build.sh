@@ -16,7 +16,8 @@ ASFLAGS="-m68000 --register-prefix-optional -I src -I build --defsym TMSS=$TMSS"
 python3 gen_assets.py
 mkdir -p build
 ${CROSS}as $ASFLAGS -o build/sub.o src/sub.s
-${CROSS}ld --no-warn-rwx-segments -T src/sub.ld -o build/sub.elf build/sub.o
+${CROSS}as -m68000 -o build/brm.o src/brm_gen.s
+${CROSS}ld --no-warn-rwx-segments -T src/sub.ld -o build/sub.elf build/sub.o build/brm.o
 ${CROSS}objcopy -O binary build/sub.elf build/sub.bin
 ${CROSS}as $ASFLAGS -o build/main.o src/main.s
 ${CROSS}ld --no-warn-rwx-segments -T src/main.ld -o build/main.elf build/main.o

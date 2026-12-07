@@ -124,7 +124,7 @@ Other sub-side slots:
 |---|---|---|---|
 | 5F0A | SETJMPTBL | stub | module loading not done yet |
 | 5F10 | WAITVSYNC | impl | tested |
-| 5F16 | BURAM | stub | backup RAM calls return carry set (error) |
+| 5F16 | BURAM | impl | d0 0-8: BRMINIT, BRMSTAT, BRMSERCH, BRMREAD, BRMWRITE, BRMDEL, BRMFORMAT, BRMDIR, BRMVERIFY on the 8 KB internal backup RAM. On-disk format and ECC from Ian Karlsson's MIT `buram` tool (`src/brm.c`, `LICENSE.buram`). Unformatted RAM is formatted at boot. Tested with Sonic CD (US): after boot the backup RAM is byte-identical to the one a real BIOS leaves. Cartridge RAM is not supported. |
 | 5F1C | (CDBOOT) | stub | |
 | 5F28-5F3A | USERCALL0-3 | impl | set from the SP header; 0 init, 1 main (called in a loop), 2 from INT2 |
 | 5F40-5FFA | exception, interrupt and trap slots | impl | INT2/4/5 are the BIOS's; others `rte` or halt |
@@ -141,3 +141,12 @@ table above. Games that call stubbed entries are the first to fail.
 
 `$0500-$053F` holds no code. Japanese retail security code writes `$6006` (`bra.s +6`) to `$0528` with the sub bus held.
 
+
+### Main RAM slots and crash dumps
+
+`$FFFDAE` (BRAM cartridge entry) returns d0 = d1 = 0 with carry set: no RAM cartridge.
+
+Every unexpected exception goes through its own stub that writes `ORXC`, the
+vector slot number (word) and 26 bytes of the stack frame to `$FFFFFFC0`, then
+halts on a dark red screen. Read those 32 bytes in an emulator's memory viewer
+to see what crashed and where.

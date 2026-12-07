@@ -4,7 +4,7 @@ SECTIONS
 {
   . = 0;
   .text : { *(.text) *(.rodata) }
-  .bss (NOLOAD) : { *(.bss) }
+  .bss (NOLOAD) : { *brm.o(.bss) *(COMMON) *(.bss) }
   /DISCARD/ : { *(.comment) *(.note*) *(.data) }
 }
 /* keep code, data and at least 1 KB of stack below the system area at $5E80 */

@@ -106,6 +106,7 @@ sub_start:
 	move.w  #0x4000, GA_FADER       | CD audio fader: full volume ($400 << 4)
 	bsr     pcm_init
 	bsr     cdc_init
+	bsr     brm_boot                | format a blank internal backup RAM
 	move.b  #0x04, GA_CDDCTRL       | HOCK: start talking to the drive (INT4 every 1/75 s)
 	move.b  #0x34, GA_IMASK         | INT2 (main CPU), INT4 (CDD), INT5 (CDC)
 	st      boot_audio
@@ -339,8 +340,7 @@ setjmptbl:
 
 | BURAM: backup RAM calls are not implemented in this milestone (carry set = error)
 buram:
-	ori.b   #0x01, ccr
-	rts
+	jmp     brm_entry               | backup RAM calls: see brm_entry and brm.c
 
 | WAITVSYNC: wait for the next level 2 interrupt (main CPU VBLANK)
 wait_vsync:
@@ -1461,6 +1461,178 @@ voice_start:
 	rts
 
 | ================================================================ variables
+
+| ================================================================ backup RAM (BURAM, $5F16)
+| d0.w = function. The work is done in brm.c (compiled into brm_gen.s, C calling
+| convention: arguments on the stack, result in d0, d0-d1/a0-a1 not preserved).
+| Register results follow megadev bram.def.h.
+
+| At boot: build the tables and format the internal backup RAM if it holds no
+| Sega format. This stands in for the stock control panel's format function.
+brm_boot:
+	movem.l d0-d1/a0-a1, -(sp)
+	jsr     brm_init
+	jsr     brm_check
+	tst.l   d0
+	beq     1f
+	jsr     brm_format
+1:	movem.l (sp)+, d0-d1/a0-a1
+	rts
+
+brm_entry:
+	cmpi.w  #8, d0
+	bhi     brm_nop
+	add.w   d0, d0
+	move.w  brm_tab(pc,d0.w), d0
+	jmp     brm_tab(pc,d0.w)
+brm_tab:
+	.word   brm_fn_init-brm_tab, brm_fn_stat-brm_tab, brm_fn_serch-brm_tab
+	.word   brm_fn_read-brm_tab, brm_fn_write-brm_tab, brm_fn_del-brm_tab
+	.word   brm_fn_format-brm_tab, brm_fn_dir-brm_tab, brm_fn_verify-brm_tab
+
+brm_nop:
+	andi.b  #0xFE, ccr
+	rts
+
+brm_cs:                                 | carry set (error)
+	ori.b   #0x01, ccr
+	rts
+
+| BRMINIT: a0 work buffer (unused), a1 display string buffer (12 bytes).
+| -> cc formatted / cs not; d0.w size in $1000 blocks (2); d1.w status; a1 strings
+brm_fn_init:
+	move.l  a1, -(sp)
+	jsr     brm_init
+	jsr     brm_check
+	movea.l (sp), a1
+	tst.l   d0
+	bne     1f
+	move.l  a1, -(sp)
+	jsr     brm_volume
+	addq.l  #4, sp
+	movea.l (sp)+, a1
+	moveq   #2, d0
+	moveq   #0, d1
+	andi.b  #0xFE, ccr
+	rts
+1:	movea.l (sp)+, a1
+	moveq   #2, d0
+	moveq   #1, d1                  | unformatted
+	ori.b   #0x01, ccr
+	rts
+
+| BRMSTAT: a1 display string buffer -> d0.w free blocks, d1.w files (a0/a1 kept)
+brm_fn_stat:
+	movem.l a0-a1, -(sp)
+	move.l  a1, -(sp)
+	jsr     brm_volume
+	addq.l  #4, sp
+	jsr     brm_files
+	move.l  d0, -(sp)
+	jsr     brm_free
+	move.l  (sp)+, d1
+	movem.l (sp)+, a0-a1
+	andi.b  #0xFE, ccr
+	rts
+
+| BRMSERCH: a0 file name -> cc found: d0.w size, d1.b mode, a0 start address
+brm_fn_serch:
+	pea     brm_desc
+	move.l  a0, -(sp)
+	jsr     brm_search
+	addq.l  #8, sp
+	tst.l   d0
+	bne     brm_cs
+	lea     brm_desc, a1
+	moveq   #0, d0
+	move.w  14(a1), d0
+	moveq   #0, d1
+	move.b  11(a1), d1
+	moveq   #0, d2
+	move.w  12(a1), d2
+	lsl.l   #7, d2                  | block * 64 bytes, odd bytes only
+	addi.l  #0xFE0001, d2
+	movea.l d2, a0
+	andi.b  #0xFE, ccr
+	rts
+
+| BRMREAD: a0 file name, a1 buffer -> cc ok: d0.w size, d1.b mode
+brm_fn_read:
+	pea     brm_desc
+	move.l  a1, -(sp)
+	move.l  a0, -(sp)
+	jsr     brm_read
+	lea     12(sp), sp
+	tst.l   d0
+	bne     brm_cs
+	lea     brm_desc, a1
+	moveq   #0, d0
+	move.w  14(a1), d0
+	moveq   #0, d1
+	move.b  11(a1), d1
+	andi.b  #0xFE, ccr
+	rts
+
+| BRMWRITE: a0 file info (name[11], mode, size.w), a1 data -> cc ok
+brm_fn_write:
+	move.l  a1, -(sp)
+	move.l  a0, -(sp)
+	jsr     brm_write
+	addq.l  #8, sp
+	tst.l   d0
+	bne     brm_cs
+	andi.b  #0xFE, ccr
+	rts
+
+| BRMDEL: a0 file name -> cc ok
+brm_fn_del:
+	move.l  a0, -(sp)
+	jsr     brm_delete
+	addq.l  #4, sp
+	tst.l   d0
+	bne     brm_cs
+	andi.b  #0xFE, ccr
+	rts
+
+| BRMFORMAT -> cc
+brm_fn_format:
+	jsr     brm_format
+	andi.b  #0xFE, ccr
+	rts
+
+| BRMDIR: a0 pattern, a1 buffer, d1.l = skip << 16 | buffer size -> cs if it does not fit
+brm_fn_dir:
+	moveq   #0, d0
+	move.w  d1, d0
+	move.l  d0, -(sp)               | buffer size (bytes; Orion's reading)
+	swap    d1
+	moveq   #0, d0
+	move.w  d1, d0
+	move.l  d0, -(sp)               | files to skip
+	move.l  a1, -(sp)
+	move.l  a0, -(sp)
+	jsr     brm_dir
+	lea     16(sp), sp
+	tst.l   d0
+	bne     brm_cs
+	andi.b  #0xFE, ccr
+	rts
+
+| BRMVERIFY: a0 file info, a1 data -> cc match; cs: d0.w 0 not found, $FF differs
+brm_fn_verify:
+	move.l  a1, -(sp)
+	move.l  a0, -(sp)
+	jsr     brm_verify
+	addq.l  #8, sp
+	tst.l   d0
+	beq     brm_nop
+	cmpi.l  #1, d0
+	bne     1f
+	moveq   #0, d0
+	bra     brm_cs
+1:	move.l  #0xFF, d0
+	bra     brm_cs
+
 	.section .bss
 	.balign 4
 	.global _bss_start, _bss_end
@@ -1486,6 +1658,8 @@ toc_type:    .space 100
 toc_first:   .space 1
 toc_last:    .space 1
 cdd_qflag:   .space 1
+	.even
+brm_desc:    .space 16
 toc_busy:    .space 1
 rot_idx:     .space 1
 cur_track:   .space 1

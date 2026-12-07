@@ -100,7 +100,11 @@ Needs GNU binutils for m68k (Debian/Ubuntu: `binutils-m68k-linux-gnu`; set
 `CROSS=` for another prefix) and Python 3 with numpy and Pillow. The build is
 reproducible: the same sources give the same SHA-256.
 
+`src/brm_gen.s` is generated from `src/brm.c` by `gen_brm.sh` and committed, so
+the normal build needs only binutils. Regenerating it needs `gcc-m68k-linux-gnu`.
+
 ## License
 
 MIT (`LICENSE`). The wordmark is rendered from Montserrat (SIL Open Font
-License, `MONTSERRAT-OFL.txt`). All sounds are synthesized in `gen_assets.py`.
+License, `MONTSERRAT-OFL.txt`). All sounds are synthesized in `gen_assets.py`. The backup RAM code in `src/brm.c`
+is ported from Ian Karlsson's `buram` (MIT, `LICENSE.buram`).
