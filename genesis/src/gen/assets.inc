@@ -3,7 +3,7 @@
 	.equ STAR_TILE, 189
 	.equ HIT_FRAME, 195
 	.equ PCM_PING_ST, 0x00
-	.equ PCM_PING_END, 0x3C28
+	.equ PCM_PING_END, 0x3C2F
 	.equ PCM_REV_ST, 0x40
 	.equ PCM_REV_END, 0xFB80
 	.equ PCM_BANKS, 16

@@ -1,0 +1,91 @@
+diff --git a/core/cd_hw/scd.c b/core/cd_hw/scd.c
+index 4ced13f..79172c4 100644
+--- a/core/cd_hw/scd.c
++++ b/core/cd_hw/scd.c
+@@ -448,6 +448,9 @@ static void s68k_poll_detect(unsigned int reg_mask)
+ #ifdef LOG_SCD
+           error("s68k stopped from %d cycles\n", s68k.cycles);
+ #endif
++          { /* Orion-CD-Bios debug hook (see libretro/orion_debug.h) */
++            extern int orion_dbg_stops; extern void orion_stop_hook(unsigned, unsigned);
++            if (orion_dbg_stops) orion_stop_hook(reg_mask, s68k.pc); }
+           s68k.cycles = s68k.cycle_end;
+           s68k.stopped = reg_mask;
+         }
+diff --git a/core/m68k/m68kcpu.c b/core/m68k/m68kcpu.c
+index 07d2514..ac5d7c9 100644
+--- a/core/m68k/m68kcpu.c
++++ b/core/m68k/m68kcpu.c
+@@ -13,6 +13,10 @@ extern int vdp_68k_irq_ack(int int_level);
+ 
+ #ifndef BUILD_TABLES
+ #include "m68ki_cycles.h"
++
++/* Orion-CD-Bios debug hooks, defined in libretro/orion_debug.h */
++extern int orion_dbg_main;
++extern void orion_main_hook(unsigned pc, const unsigned *d, const unsigned *a, unsigned top);
+ #endif
+ 
+ #include "m68kconf.h"
+@@ -296,6 +300,12 @@ void m68k_run(unsigned int cycles)
+       cpu_hook(HOOK_M68K_E, 0, REG_PC, 0);
+ #endif
+ 
++    /* Orion-CD-Bios debug hook (see libretro/orion_debug.h) */
++    if (orion_dbg_main)
++      orion_main_hook(REG_PC & 0xFFFFFF, REG_D, REG_A,
++                      ((REG_PC & 0xFFFFFF) >= 0x280 && (REG_PC & 0xFFFFFF) < 0x3B0)
++                        ? ((m68ki_read_16(REG_SP) << 16) | m68ki_read_16(REG_SP + 2)) : 0);
++
+     /* Decode next instruction */
+     REG_IR = m68ki_read_imm_16();
+ 
+diff --git a/core/m68k/s68kcpu.c b/core/m68k/s68kcpu.c
+index 6d2dde1..2d34a22 100644
+--- a/core/m68k/s68kcpu.c
++++ b/core/m68k/s68kcpu.c
+@@ -13,6 +13,10 @@ extern int scd_68k_irq_ack(int level);
+ 
+ #ifndef BUILD_TABLES
+ #include "s68ki_cycles.h"
++
++/* Orion-CD-Bios debug hooks, defined in libretro/orion_debug.h */
++extern int orion_dbg_sub;
++extern void orion_sub_hook(unsigned pc, const unsigned *d, const unsigned *a, unsigned sr, unsigned top);
+ #endif
+ 
+ #include "s68kconf.h"
+@@ -253,6 +257,11 @@ void s68k_run(unsigned int cycles)
+     /* Set the address space for reads */
+     m68ki_use_data_space() /* auto-disable (see m68kcpu.h) */
+ 
++    /* Orion-CD-Bios debug hook (see libretro/orion_debug.h) */
++    if (orion_dbg_sub)
++      orion_sub_hook(REG_PC, REG_D, REG_A, m68ki_get_sr(),
++                     (m68ki_read_16(REG_SP) << 16) | m68ki_read_16(REG_SP + 2));
++
+     /* Save current instruction PC */
+     s68k.prev_pc = REG_PC;
+ 
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 91efcf2..52cedc2 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -82,6 +82,9 @@
+ #include "sms_ntsc.h"
+ #include "osd.h"
+ 
++/* Orion-CD-Bios debug hooks: off unless ORION_* environment variables are set */
++#include "orion_debug.h"
++
+ #define STATIC_ASSERT(name, test) typedef struct { int assert_[(test)?1:-1]; } assert_ ## name ## _
+ #define M68K_MAX_CYCLES 1107
+ #define Z80_MAX_CYCLES 345
+@@ -3863,6 +3866,7 @@ extern void sound_update_fm_function_pointers(void);
+ 
+ void retro_run(void) 
+ {
++   orion_frame();
+    bool okay = false;
+    int result = -1;
+    int do_skip = 0;

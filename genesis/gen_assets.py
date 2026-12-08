@@ -244,12 +244,10 @@ for n_, amp in ((50, 0.5), (57, 0.45), (62, 0.42), (66, 0.38), (69, 0.34), (76, 
         for det in (-0.004, 0.004):
             chord += amp * ha * np.sin(2 * np.pi * note(n_) * hm * (1 + det) * th) * 0.5
 chord *= np.exp(-th * 0.9) * np.minimum(1, th / 0.01) * on * 0.35
-spark = np.zeros_like(t)
-for k, n_ in enumerate((86, 90, 93, 98)):
-    st = int((REV_HIT + 0.06 + k * 0.085) * R)
-    b = bell(note(n_), 0.8, R) * 0.28
-    spark[st:st + len(b)] += b[:len(t) - st]
-rev = sweep * swell_env * 1.4 + gliss + boom + lowpass(chord, 4500, R) + spark
+# The sparkle bells are not mixed in here: at 12 kHz, under the saturation
+# below, they came out as one dull bell. They are played live on the PCM chip
+# instead, from the 14 kHz ping sample (see sparkle in the sound events).
+rev = sweep * swell_env * 1.4 + gliss + boom + lowpass(chord, 4500, R)
 rev = reverb(rev, R, 2.2, 0.4)[:int(4.0 * R)]
 rev *= np.minimum(1, (len(rev) - np.arange(len(rev))) / (0.4 * R))
 rev = normalize(rev, 1.0); rev = np.tanh(rev * 2.6) / np.tanh(2.6); rev = normalize(rev, 0.95)
@@ -259,7 +257,10 @@ def sm8(x):
     m = np.clip(np.round(np.abs(x) * 126), 0, 126).astype(np.uint8)
     return bytes(np.where(x >= 0, 0x80 | m, m).astype(np.uint8))
 PING_ADDR, REV_ADDR = 0x0000, 0x4000
-ping_b = sm8(ping) + b'\xff'
+# 8 end markers: the sparkle plays the ping up to 4x faster, so the chip steps
+# over more than one byte per output sample and could miss a single marker
+# (and run on into the next sound).
+ping_b = sm8(ping) + b'\xff' * 8
 rev_b = sm8(rev) + b'\xff'
 assert len(ping_b) <= REV_ADDR and REV_ADDR + len(rev_b) <= 0x10000, (len(ping_b), len(rev_b))
 pcm = bytearray(b'\x80' * (REV_ADDR + len(rev_b)))
@@ -278,6 +279,12 @@ for i, (f, hz) in enumerate(zip(STAR_FRAMES, NOTES)):
     right = max(1, min(15, round(15 * min(1, 1 + p))))
     sound.append((f, 1, fd(PING_RATE, hz / PING_BASE), (right << 4) | left, 0xB0))
 sound.append((HIT - int(REV_HIT * 60), 2, fd(REV_RATE), 0xFF, 0xFF))
+# Sparkle as the URL fades in (30 frames after the hit), as in the GBA, PS1 and
+# PS2 boot sounds: six rising bells, alternating right/left, each quieter.
+URL_AT = HIT + 30
+for k, hz in enumerate([1174.7, 1480.0, 1760.0, 2349.3, 2793.8, 3520.0]):
+    pan = 0x6F if k & 1 else 0xF6        # (right << 4) | left: odd left, even right
+    sound.append((URL_AT - 2 + k * 4, 1, fd(PING_RATE, hz / PING_BASE), pan, 0x98 - k * 0x0C))
 sound.sort()
 
 def wav(path, x, rate):

@@ -1,10 +1,17 @@
 # Orion-CD-Bios: open issues and how to pick them up
 
-Status as of 2026-12-07 (build `orion-cd-bios-v6.bin`, sha256 `a794a6d7…`).
+Status as of 2026-12-07 (build `orion-cd-bios-v7.bin`; v6 plus the boot-sound sparkle).
 
 All six test discs (Final Fight CD, Vay, Sonic CD, Road Avenger, Rebel Assault,
 Dark Wizard) reach their intros or titles in Genesis Plus GX and PicoDrive, and
 the test disc passes. Games still stop later on.
+
+## Owner's play reports (2026-12-07, v6, Gens32 / RetroArch)
+- Sonic CD (US): plays fine.
+- Final Fight CD (EU): plays fine.
+- Road Avenger (US): plays; not tried past level 1 (the game is hard).
+- Vay (JP): plays to level 2 (opening scene, first fights, status screen), with
+  graphics glitches, see below.
 
 ## Open: game-breaking
 
@@ -38,21 +45,45 @@ the test disc passes. Games still stop later on.
   with a save state in an emulator, or add input scripting beyond START.
 
 ## Open: cosmetic
-- Vay (JP): glitches seen by the owner; waiting for screenshots.
+- Vay (JP): two glitches seen by the owner, both on the side panel:
+  - Opening scene in Heineroa Castle: the empty party slots and the bar next
+    to the level are solid pink, where they should be dark.
+  - Status screen: the pink is gone, but a black rectangle covers the right
+    edge of the screen, cutting off the window borders and part of the side panel.
+  Both look like palette or layer problems. Likely suspects: LOAD_PAL / COPY_PAL
+  timing (COPY_PAL now copies only when the update flag is set), PLANE_FILL /
+  LOAD_MAP row width, the window plane. Next step: get to the same screen on
+  the real J BIOS and diff CRAM and VRAM (`ORION_VDP_AT`).
 - Sonic CD (US): attract-mode video window is black (the real BIOS shows a picture).
 - `$364` (Sega logo) is a no-op by design. Games that call it get no logo.
+
+## Test rig: planned improvements
+Agreed with the owner to cut the testing needed per game:
+1. BIOS self-test disc: extend `testdisc/` to call every BIOS routine with
+   normal and edge-case inputs and save results (return values, registers,
+   memory, VRAM). Run it on the real BIOS and on Orion and diff the results.
+   This would have caught most of the Dark Wizard bugs without the game.
+2. Unimplemented-call alarm: a debug Orion build where every stub records
+   its call (for example in a RAM log the debug core prints), so any game run
+   names the routines it needed.
+3. Recorded play: the owner records RetroArch input once, then it is replayed
+   on both BIOSes, timed from the game's start (first SP call) instead of
+   power-on, since Orion boots sooner. Gets to late-game bugs (Rebel Assault's
+   briefing) without manual play.
+4. Automatic diff runner: one command that runs a disc on both BIOSes and
+   reports the first difference (`tools/calls.py diff` does the comparing).
+5. Done: the debug core is in `tools/gpgx-debug/` (build with its `build.sh`).
 
 ## How these were found (method)
 Black-box comparison only: the same disc runs on Orion and on the owner's Model 1
 BIOS dumps (kept privately, never committed) in the same core. Calls, registers and
 memory are compared. BIOS code is never read or copied.
 
-Instrumented Genesis Plus GX builds (patched locally, not committed; patches are
-small hooks in `core/m68k/s68kcpu.c`, `core/m68k/m68kcpu.c`, `core/cd_hw/scd.c`
-and `libretro/libretro.c`), selected with environment variables:
-- Sub CPU BIOS call log: every `$5F22` (CDB) / `$5F16` (BRM) entry with
-  d0/d1/a0/a1, gate array memory mode and IEN. `ORION_WATCH=hex,...` and
-  `ORION_WATCH_FROM=frame` log extra PCs.
+The debug build of Genesis Plus GX in `tools/gpgx-debug/` (one patch, all
+features off unless their environment variables are set):
+- Sub CPU BIOS call log (`ORION_CALLS=1`): every `$5F22` (CDB) / `$5F16` (BRM)
+  entry with d0/d1/a0/a1, gate array memory mode and IEN. `ORION_WATCH=hex,...`
+  and `ORION_WATCH_FROM=frame` log extra PCs.
 - Main BIOS call log (`$280`-`$3AF` entries called from game code): `ORION_MB_FROM`.
 - Dumps at a frame: PRG-RAM (`ORION_DUMP_AT`), VRAM/CRAM/VSRAM/registers
   (`ORION_VDP_AT`), 2M Word RAM (`ORION_WRAM_AT`).

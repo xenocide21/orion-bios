@@ -25,7 +25,12 @@ Not yet run on a real Sega CD, and not yet tried with any commercial game.
 | `ENTRY_POINTS.md` | BIOS entry points: what is implemented, what the test disc calls |
 | `TEST_RESULTS.md` | Last test run: emulator, disc and result for each test |
 | `testdisc/` | Test disc (IP + SP + data sectors) that exercises the BIOS calls |
-| `tools/lr.py`, `tools/run_tests.py` | Headless libretro frontend and the test runner |
+| `tools/lr.py`, `tools/run_tests.py` | Headless libretro frontend (`--press` holds pad buttons) and the test runner |
+| `tools/gpgx-debug/` | Debug build of Genesis Plus GX: BIOS call logs, memory dumps, profiling (see its README) |
+| `tools/calls.py` | Summarizes the debug build's call logs and finds where two runs part |
+| `tools/sheet.py`, `tools/disc_extract.py` | Screenshot contact sheets; a game disc's header, IP and SP |
+| `tools/make_preview.sh` | Renders `orion-cd-bios-preview.mp4` |
+| `OPEN_ISSUES.md` | What still fails in games, and how to debug it |
 
 ## What happens at boot (NTSC, 60 frames a second)
 
@@ -37,7 +42,10 @@ Not yet run on a real Sega CD, and not yet tried with any commercial game.
   pentatonic note, panned to where the star sits. The chimes play on the CD
   unit's PCM chip.
 - 2-3 s: the constellation lines draw in and a swell builds.
-- 3.25 s: the hit: white flash, ORION appears; orion.frjoga.com fades in.
+- 3.25 s: the hit: white flash, ORION appears.
+- 3.75 s: orion.frjoga.com fades in with the sparkle: six rising bells,
+  alternating right and left, as in the GBA, PS1 and PS2 boot sounds. They
+  play live on the PCM chip from the bell sample, so they cost no sound RAM.
 - Meanwhile the sub CPU reads the disc's table of contents, loads the first 32
   sectors into Word RAM, checks the `SEGADISCSYSTEM` / `SEGABOOTDISC` ID, copies
   the system program (SP) to `$6000` and hands Word RAM back.

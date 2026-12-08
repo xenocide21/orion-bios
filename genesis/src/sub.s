@@ -1482,10 +1482,13 @@ audio_poll:
 	beq     pcm_silence
 9:	rts
 a_ping:
-	moveq   #0, d3
-	move.b  ping_chan, d3
+	moveq   #0, d3                  | bells take channels 0-3 and 5-7 in turn
+	move.b  ping_chan, d3           | (4 is the reveal), so the six sparkle
+	addq.b  #1, ping_chan           | notes ring out over each other
+	cmpi.b  #4, ping_chan
+	bne   1f
 	addq.b  #1, ping_chan
-	andi.b  #3, ping_chan
+1:	andi.b  #7, ping_chan
 	move.b  #PCM_PING_ST, d4
 	move.w  #PCM_PING_END, d5
 	bra   voice_start
