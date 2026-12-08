@@ -49,6 +49,7 @@
 	.equ VB_COUNT,   0xFFFE27
 	.equ VB_FAST,    0xFFFE28
 	.equ GFX_FLAGS,  0xFFFE29
+	.equ PLANE_W,    0xFFFE2E    | bytes per plane row, used by LOAD_MAP
 	.equ RANDOM,     0xFFFE2A
 
 	.equ SLOT_RESET, SYS_VECTORS+0x00
@@ -146,12 +147,12 @@ jt_base:
 	bra.w   bios_load_map       | 2C4 load map
 	bra.w   bios_load_map_tmpl  | 2C8 load map template
 	bra.w   bios_plane_fill     | 2CC plane fill
-	bra.w   bios_dma_xfer       | 2D0 dma xfer (done without DMA)
-	bra.w   bios_dma_xfer       | 2D4 dma xfer word ram (done without DMA)
+	bra.w   bios_dma_xfer       | 2D0 dma xfer
+	bra.w   bios_dma_xfer_wram  | 2D4 dma xfer word ram
 	bra.w   bios_disp_on        | 2D8
 	bra.w   bios_disp_off       | 2DC
-	bra.w   stub_rts            | 2E0 load pal
-	bra.w   stub_rts            | 2E4 load pal update
+	bra.w   bios_load_pal       | 2E0 load pal
+	bra.w   bios_load_pal_upd   | 2E4 load pal update
 	bra.w   bios_copy_pal       | 2E8
 	bra.w   bios_gfx_decomp     | 2EC gfx decomp (Nemesis -> VDP)
 	bra.w   bios_gfx_decomp_ram | 2F0 gfx decomp ram (Nemesis -> RAM)
@@ -170,7 +171,7 @@ jt_base:
 	bra.w   stub_rts            | 324 load font
 	bra.w   stub_rts            | 328 load font defaults
 	bra.w   stub_rts            | 32C input repeat delay
-	bra.w   stub_rts            | 330 map decomp
+	bra.w   bios_map_decomp     | 330 map decomp (Enigma)
 	bra.w   stub_rts            | 334 load stamp map
 	bra.w   bios_prng_mod       | 338
 	bra.w   bios_prng           | 33C
@@ -770,11 +771,8 @@ bios_vblank:
 	bsr     bios_comm_sync_noint
 	tst.b   VB_FAST
 	bne   1f
-	btst    #0, GFX_FLAGS
-	beq   2f
-	bsr     bios_copy_pal
-	bclr    #0, GFX_FLAGS
-2:	btst    #1, VB_FLAGS
+	bsr     bios_copy_pal           | copies only if the update flag is set
+	btst    #1, VB_FLAGS
 	beq   3f
 	jsr     SLOT_VUSER
 3:	addq.b  #1, VB_COUNT
@@ -940,24 +938,28 @@ vdp_default_list:
 
 | ---------------------------------------------------------------- graphics calls (C code in vdpgfx.c)
 | All registers are preserved. C arguments are pushed right to left as longs.
-| d0.l VDP command, d1.w width-1, d2.w height-1, a1 -> map words
+| d0.l VDP command, d1.w width-1, d2.w height-1, a1 -> map words; rows are
+| PLANE_W ($FFFE2E) bytes apart
 bios_load_map:
 	movem.l d0-d3/a0-a1, -(sp)
-	pea     VDP_CACHE
+	move.w  PLANE_W, -(sp)          | as a long: low word ...
+	clr.w   -(sp)                   | ... then high word
 	clr.l   -(sp)                   | mode 0: words
 	clr.l   -(sp)
 	bra.s   1f
 | as LOAD_MAP with bytes; d3.w template (its high byte goes on every entry)
 bios_load_map_tmpl:
 	movem.l d0-d3/a0-a1, -(sp)
-	pea     VDP_CACHE
+	move.w  PLANE_W, -(sp)
+	clr.w   -(sp)
 	pea     1.w                     | mode 1: bytes + template
 	move.l  d3, -(sp)
 	bra.s   1f
 | d0.l VDP command, d1.w width-1, d2.w height-1, d3.w value
 bios_plane_fill:
 	movem.l d0-d3/a0-a1, -(sp)
-	pea     VDP_CACHE
+	move.w  PLANE_W, -(sp)
+	clr.w   -(sp)
 	pea     2.w                     | mode 2: fill
 	move.l  d3, -(sp)
 1:	move.l  a1, -(sp)
@@ -968,15 +970,61 @@ bios_plane_fill:
 	lea     28(sp), sp
 	movem.l (sp)+, d0-d3/a0-a1
 	rts
-| d0.l VDP command, d1.l source, d2.w length in words
+| DMA_XFER ($2D0): d0.l VDP address in command layout (the write code is
+| added here: Dark Wizard passes $1C000002 for VRAM $9C00), d1.l 68000 source, d2.w length in
+| words. A real 68000-to-VDP DMA, so the copy costs what it does on a real
+| BIOS (a CPU loop is several times slower in vertical blank and made games
+| that stream graphics each frame, such as Dark Wizard, run at half rate).
+| DMA_XFER_WORD_RAM ($2D4): the same from Word RAM. The VDP takes Word RAM
+| data one word late, so the source is moved one word ahead and the first
+| word is written by the CPU afterwards. All registers are preserved.
+bios_dma_xfer_wram:
+	movem.l d0-d3/a0, -(sp)
+	moveq   #2, d3
+	bra.s   1f
 bios_dma_xfer:
-	movem.l d0-d1/a0-a1, -(sp)
-	move.l  d2, -(sp)
-	move.l  d1, -(sp)
-	move.l  d0, -(sp)
-	jsr     vdp_xfer
-	lea     12(sp), sp
-	movem.l (sp)+, d0-d1/a0-a1
+	movem.l d0-d3/a0, -(sp)
+	moveq   #0, d3
+1:	ori.l   #0x40000000, (sp)       | d0 is a VDP address: add the write code
+	tst.w   d2
+	beq   9f
+	lea     VDP_CTRL, a0
+	bset    #4, VDP_CACHE+1         | DMA enable in register 1; left on, and kept
+	move.w  #0x8100, d1             | in the cache so later cached writes (display
+	move.b  VDP_CACHE+1, d1         | on/off) do not switch it off again
+	move.w  d1, (a0)
+	move.l  4(sp), d1               | source (saved d1)
+	add.l   d3, d1
+	lsr.l   #1, d1
+	move.w  #0x9300, d0
+	move.b  d2, d0
+	move.w  d0, (a0)                | length low
+	move.w  d2, d0
+	lsr.w   #8, d0
+	ori.w   #0x9400, d0
+	move.w  d0, (a0)                | length high
+	move.w  #0x9500, d0
+	move.b  d1, d0
+	move.w  d0, (a0)                | source bits 1-8
+	lsr.l   #8, d1
+	move.w  #0x9600, d0
+	move.b  d1, d0
+	move.w  d0, (a0)                | source bits 9-16
+	lsr.l   #8, d1
+	andi.w  #0x7F, d1
+	ori.w   #0x9700, d1
+	move.w  d1, (a0)                | source bits 17-23, 68000 transfer
+	move.l  (sp), d0                | command (saved d0) with CD5 set
+	ori.b   #0x80, d0
+	move.l  d0, -(sp)               | the second word must come from RAM
+	move.w  (sp)+, (a0)
+	move.w  (sp)+, (a0)             | DMA runs here; the 68000 waits for it
+	tst.w   d3
+	beq   9f
+	move.l  (sp), (a0)              | Word RAM: first word by the CPU
+	movea.l 4(sp), a0
+	move.w  (a0), VDP_DATA
+9:	movem.l (sp)+, d0-d3/a0
 	rts
 | a1 -> Nemesis data; the VDP address must already be set
 bios_gfx_decomp:
@@ -997,7 +1045,46 @@ bios_gfx_decomp_ram:
 	movem.l (sp)+, d0-d1/a0-a1
 	rts
 
+| a1 -> Enigma data, a2 -> output words, d0.w added to every tile word
+bios_map_decomp:
+	movem.l d0-d1/a0-a1, -(sp)
+	move.w  d0, -(sp)               | base as a long (low word, then high word)
+	clr.w   -(sp)
+	move.l  a2, -(sp)
+	move.l  a1, -(sp)
+	jsr     enigma_decode
+	lea     12(sp), sp
+	movem.l (sp)+, d0-d1/a0-a1
+	rts
+| a1 -> palette: byte CRAM offset, byte colour count - 1, then colour words.
+| Copied into the palette cache at $FFFB80. LOAD_PAL_UPDATE also sets the
+| palette-update flag so the next COPY_PAL or VBLANK writes CRAM.
+bios_load_pal_upd:
+	bsr.s   bios_load_pal
+	bset    #0, GFX_FLAGS
+	rts
+bios_load_pal:
+	movem.l d0-d1/a0-a1, -(sp)
+	moveq   #0, d0
+	move.b  (a1)+, d0
+	andi.w  #0x7E, d0
+	lea     PAL_CACHE, a0
+	adda.w  d0, a0
+	moveq   #0, d1
+	move.b  (a1)+, d1
+	lsr.w   #1, d0                  | colours left before the end of the cache
+	neg.w   d0
+	addi.w  #63, d0
+	cmp.w   d0, d1
+	bls   1f
+	move.w  d0, d1
+1:	move.w  (a1)+, (a0)+
+	dbra    d1, 1b
+	movem.l (sp)+, d0-d1/a0-a1
+	rts
+
 bios_default_vdp:
+	move.w  #128, PLANE_W           | the default registers set a 64-cell plane
 	move.l  a1, -(sp)
 	lea     vdp_default_list, a1
 	bsr   bios_load_vdp_regs
@@ -1046,7 +1133,13 @@ bios_disp_off:
 	rts
 
 | palette cache $FFFB80 (64 words) -> CRAM
+| COPY_PAL ($2E8): only when the palette-update flag (bit 0 of $FFFE29) is
+| set, which LOAD_PAL_UPDATE or the game sets; the flag is cleared after.
 bios_copy_pal:
+	bclr    #0, GFX_FLAGS
+	bne   copy_pal_now
+	rts
+copy_pal_now:
 	movem.l d0/a0, -(sp)
 	move.l  #0xC0000000, VDP_CTRL
 	lea     PAL_CACHE, a0

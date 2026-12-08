@@ -63,4 +63,4 @@ and register state observed, BIOS code not read). The dumps are not in the repo.
 | Sonic CD | US | title screen; backup RAM byte-identical to a real BIOS's | BURAM, `$FFFDAE`, Z80 left running |
 | Road Avenger | US | FMV intro | Word RAM handed over in 1M mode with RET set |
 | Star Wars: Rebel Assault | US | logos, crawl, title | CDCTRN gives up quickly when no data comes |
-| Dark Wizard | US | intro text, world map, picture inserts | SETJMPTBL; LOAD_MAP, PLANE_FILL, DMA_XFER, Nemesis GFX_DECOMP |
+| Dark Wizard | US | intro, animated title logo, Choose a ruler, difficulty, Start Game, story intro (full disc with audio tracks) | SETJMPTBL; LOAD_MAP, PLANE_FILL, Nemesis and Enigma decompression; LOAD_PAL(_UPDATE); real DMA for DMA_XFER(_WORD_RAM); CDCREAD header for host reads |

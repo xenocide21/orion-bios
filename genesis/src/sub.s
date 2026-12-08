@@ -916,11 +916,26 @@ cdc_read:
 	move.b  #CDC_CTRL0, GA_CDCRS0
 	move.b  #CTRL0_READ, GA_CDCRS1
 2:	move.w  d2, sr
-	addq.w  #4, d1                  | data follows the 4 header bytes
+	| Host reads (destination 2 or 3, read through the data port by CDCTRN or the
+	| game) get the 4 header bytes and then the 2048 data bytes, as on a real
+	| BIOS (Dark Wizard reads the header from the port itself). DMA destinations
+	| get the 2048 data bytes only (Final Fight's DMA needs that).
+	move.b  GA_CDCMODE, d2
+	andi.b  #0x07, d2
+	subq.b  #2, d2
+	cmpi.b  #1, d2
+	bls   3f
+	addq.w  #4, d1                  | DMA: start after the header
 	move.b  #CDC_DBCL, GA_CDCRS0
 	lea     GA_CDCRS1, a0
 	move.b  #0xFF, (a0)             | DBCL/DBCH: 2048 - 1
 	move.b  #0x07, (a0)
+	bra.s   4f
+3:	move.b  #CDC_DBCL, GA_CDCRS0
+	lea     GA_CDCRS1, a0
+	move.b  #0x03, (a0)             | DBCL/DBCH: 2052 - 1
+	move.b  #0x08, (a0)
+4:
 	move.b  d1, (a0)                | DACL
 	lsr.w   #8, d1
 	move.b  d1, (a0)                | DACH
@@ -996,18 +1011,26 @@ cdc_trn:
 	swap    d1
 	subq.l  #1, d0
 	bne   1b
-	bra   5f
-2:	btst    #6, GA_CDCMODE          | DSR: a word is ready
-	bne   3f
-	subq.l  #1, d0
-	bne   2b
 5:	movem.l (sp)+, d0-d1
 	ori.b   #0x01, ccr
 	rts
-3:	move.w  GA_CDCHOST, (a0)+
-	move.l  #0x800, d0              | later words follow within microseconds
-	dbra    d1, 2b
-	move.l  last_hdr, (a1)+
+3:	move.w  GA_CDCHOST, (a1)+       | header: 2 words to a1
+	move.l  #0x800, d0
+6:	btst    #6, GA_CDCMODE
+	bne   7f
+	subq.l  #1, d0
+	bne   6b
+	bra   5b
+7:	move.w  GA_CDCHOST, (a1)+
+	move.l  #0x800, d0              | then 1024 data words to a0; they follow
+8:	btst    #6, GA_CDCMODE          | within microseconds
+	bne   9f
+	subq.l  #1, d0
+	bne   8b
+	bra   5b
+9:	move.w  GA_CDCHOST, (a0)+
+	move.l  #0x800, d0
+	dbra    d1, 8b
 	movem.l (sp)+, d0-d1
 	andi.b  #0xFE, ccr
 	rts
