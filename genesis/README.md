@@ -109,3 +109,6 @@ the normal build needs only binutils. Regenerating it needs `gcc-m68k-linux-gnu`
 MIT (`LICENSE`). The wordmark is rendered from Montserrat (SIL Open Font
 License, `MONTSERRAT-OFL.txt`). All sounds are synthesized in `gen_assets.py`. The backup RAM code in `src/brm.c`
 is ported from Ian Karlsson's `buram` (MIT, `LICENSE.buram`).
+
+
+Known problems and how to pick them up: `OPEN_ISSUES.md`.
