@@ -46,15 +46,16 @@ Every one of these passed in Genesis Plus GX and PicoDrive (TEST_RESULTS.md).
 | 2B8 | VDP_FILL_CLEAR | impl | |
 | 2BC | DMA_FILL_CLEAR | part | done without DMA |
 | 2C0 | DMA_FILL | part | done without DMA |
-| 2C4 / 2C8 | LOAD_MAP / LOAD_MAP_TEMPLATE | impl | d0.l VDP command, d1.w width-1, d2.w height-1, a1 -> words (2C8: bytes, d3 high byte as template). Row step from the plane width in cached register $10. Tested with Dark Wizard. |
+| 2C4 / 2C8 | LOAD_MAP / LOAD_MAP_TEMPLATE | impl | d0.l VDP command, d1.w width-1, d2.w height-1, a1 -> words (2C8: bytes, d3 high byte as template). Rows are the plane-width word at `$FFFE2E` apart (bytes per row; LOAD_DEFAULT_VDP_REGS sets 128). Tested with Dark Wizard. |
 | 2CC | PLANE_FILL | impl | as LOAD_MAP, d3.w written everywhere |
-| 2D0 / 2D4 | DMA_XFER / DMA_XFER_WORD_RAM | part | d0.l VDP command, d1.l source, d2.w words; copied by the CPU instead of DMA |
+| 2D0 / 2D4 | DMA_XFER / DMA_XFER_WORD_RAM | impl | d0.l VDP address in command layout (the write code is added: Dark Wizard passes `$1C000002`), d1.l source, d2.w words. Real 68000 DMA; turns on the DMA bit in register 1 and its cache. 2D4 moves the source one word ahead and writes the first word by CPU (the Word RAM DMA delay). A CPU copy instead halved Dark Wizard's frame rate. |
 | 2D8 | VDP_DISP_ENABLE | impl | |
 | 2DC | VDP_DISP_DISABLE | impl | |
-| 2E0, 2E4 | LOAD_PAL, LOAD_PAL_UPDATE | stub | |
-| 2E8 | COPY_PAL | impl | `$FFFB80` -> CRAM |
+| 2E0, 2E4 | LOAD_PAL, LOAD_PAL_UPDATE | impl | a1 -> byte CRAM offset, byte count-1, colour words; copied to the cache at `$FFFB80`. 2E4 also sets the palette-update flag (bit 0 of `$FFFE29`). Dark Wizard fades with it. |
+| 2E8 | COPY_PAL | impl | `$FFFB80` -> CRAM when the palette-update flag is set, then clears it |
 | 2EC / 2F0 | GFX_DECOMP / GFX_DECOMP_RAM | impl | Nemesis data at a1 to the VDP (address set by the caller) or to a2. Decoder written from the public format description (`src/vdpgfx.c`). Tested with Dark Wizard. |
 | 2F4 | PROCESS_ENTITIES | stub | |
+| 330 | MAP_DECOMP | impl | Enigma data at a1 to words at a2, d0.w added to each tile word. Decoder written from the public format description (`src/vdpgfx.c`). Tested with Dark Wizard. |
 | 2F8 | CLEAR_RAM | part | a0 = start, d7 = longs |
 | 2FC, 300 | (unknown), DISP_SPROBJ | stub | |
 | 304 | VBLANK_WAIT | impl | d0 = flags |
@@ -112,8 +113,8 @@ handler that raises IFL2.
 | 87 / 88 | CDCSTART / CDCSTARTP | impl | |
 | 89 | CDCSTOP | impl | tested |
 | 8A | CDCSTAT | impl | tested |
-| 8B | CDCREAD | impl | tested (sub CPU read destination); leaves the destination the game set |
-| 8C | CDCTRN | impl | tested; 2048 bytes, a0 += $800, a1 += 4. Returns carry set after about 2 ms when no data comes (Rebel Assault flushes with it after CDCSTOP); the checks are spaced so emulators do not idle the CPU as a poll loop. |
+| 8B | CDCREAD | impl | leaves the destination the game set. Host-read destinations (2, 3) get the 4 header bytes then 2048 data bytes, as Dark Wizard reads them from the port itself; DMA destinations get the data only (Final Fight). |
+| 8C | CDCTRN | impl | header (2 words) to a1, then 2048 bytes to a0; a0 += $800, a1 += 4. Returns carry set after about 2 ms when no data comes (Rebel Assault flushes with it after CDCSTOP); the checks are spaced so emulators do not idle the CPU as a poll loop. |
 | 8D | CDCACK | impl | tested |
 | 8E-94 | SCDINIT ... SCDPQL (subcode) | stub | return carry set |
 | 95 | LEDSET | part | blinking shown as steady |
